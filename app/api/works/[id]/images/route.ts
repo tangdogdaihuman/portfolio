@@ -45,14 +45,9 @@ export async function GET(
   });
   if (work.rows.length > 0 && work.rows[0].image_url) {
     return ok([rowToWorkImage({
-      id: "",
       work_id: id,
       image_url: work.rows[0].image_url,
       thumb_url: work.rows[0].thumb_url,
-      media_type: "image",
-      sort_order: 0,
-      image_size: 0,
-      created_at: "",
     })]);
   }
   return ok([]);

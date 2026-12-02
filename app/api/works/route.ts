@@ -19,7 +19,7 @@ import {
   urlField,
   workDateField,
 } from "@/lib/validate/work-fields";
-import { replaceWorkImagesInTransaction, type PreparedWorkImage } from "@/lib/work-images-replace";
+import { findCoverImage, replaceWorkImagesInTransaction, type PreparedWorkImage } from "@/lib/work-images-replace";
 import { rowToWork } from "@/lib/work-mappers";
 import { getHomeWorks } from "@/lib/home-works";
 
@@ -90,9 +90,7 @@ export async function POST(req: NextRequest) {
       imageSize: image.imageSize,
       sortOrder: image.sortOrder ?? index,
     }));
-    const cover = images.length > 0
-      ? images.find((image) => image.imageUrl === imageUrl || image.thumbUrl === thumbUrl) || null
-      : null;
+    const cover = findCoverImage(images, { image_url: imageUrl, thumb_url: thumbUrl });
     if (images.length > 0 && !cover) {
       return fail("BAD_REQUEST", "Cover image must be included in images", 400);
     }

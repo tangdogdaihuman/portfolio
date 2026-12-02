@@ -121,11 +121,10 @@ export default function EditWorkForm({
           size: (image.image_size as number) || 0,
           media_type: (image.media_type as string) || (VIDEO_EXT.test((image.image_url as string) || "") ? "video" : "image"),
         }));
-        const coverIdx = images.findIndex(
-          (img: Record<string, unknown>) =>
-            (img.image_url as string) === workImageUrl || (img.thumb_url as string) === workThumbUrl
-        );
-        patch.coverIndex = coverIdx >= 0 ? coverIdx : 0;
+        let coverIndex = images.findIndex((image) => image.image_url === workImageUrl && image.thumb_url === workThumbUrl);
+        if (coverIndex < 0) coverIndex = images.findIndex((image) => image.image_url === workImageUrl);
+        if (coverIndex < 0) coverIndex = images.findIndex((image) => image.thumb_url === workThumbUrl);
+        patch.coverIndex = Math.max(coverIndex, 0);
         patch.previewIndex = 0;
       }
 

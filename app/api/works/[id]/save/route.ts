@@ -21,6 +21,7 @@ import {
 } from "@/lib/validate/work-fields";
 import {
   collectRemovedImageUrls,
+  findCoverImage,
   replaceWorkImagesInTransaction,
   type PreparedWorkImage,
 } from "@/lib/work-images-replace";
@@ -76,7 +77,7 @@ export async function PUT(
       imageSize: image.imageSize,
       sortOrder: image.sortOrder ?? index,
     }));
-    const cover = images.find((image) => image.imageUrl === data.imageUrl || image.thumbUrl === data.thumbUrl);
+    const cover = findCoverImage(images, { image_url: data.imageUrl, thumb_url: data.thumbUrl });
     if (!cover) {
       return fail("BAD_REQUEST", "Cover image must be included in images", 400);
     }

@@ -239,21 +239,24 @@ export default function AdminPageClient() {
       return;
     }
 
-    const workSort = work.sort_order ?? 0;
-    const otherSort = other.sort_order ?? 0;
-    const movingUp = swapIndex < index;
-    let nextWorkSortOrder: number;
-    let nextOtherSortOrder: number;
-    if (workSort === otherSort) {
-      nextWorkSortOrder = movingUp ? otherSort + 1 : otherSort - 1;
-      nextOtherSortOrder = otherSort;
-    } else {
-      nextWorkSortOrder = otherSort;
-      nextOtherSortOrder = workSort;
-    }
     const updatedWorks = [...works];
-    updatedWorks[index] = { ...other, sort_order: nextOtherSortOrder };
-    updatedWorks[swapIndex] = { ...work, sort_order: nextWorkSortOrder };
+    [updatedWorks[index], updatedWorks[swapIndex]] = [updatedWorks[swapIndex], updatedWorks[index]];
+
+    const items: Array<{ id: string; sortOrder: number; expectedUpdatedAt?: string }> = [];
+    let previousSortOrder = Infinity;
+    let remainingInGroup = works.filter((item) => item.pinned === work.pinned).length;
+    for (const [position, item] of updatedWorks.entries()) {
+      if (item.pinned !== work.pinned) continue;
+      remainingInGroup -= 1;
+      const minimumSortOrder = Number.MIN_SAFE_INTEGER + remainingInGroup;
+      const slotSortOrder = works[position].sort_order ?? 0;
+      const sortOrder = Math.min(previousSortOrder - 1, Math.max(slotSortOrder, minimumSortOrder));
+      previousSortOrder = sortOrder;
+      if (sortOrder !== item.sort_order || item.id === work.id || item.id === other.id) {
+        items.push({ id: item.id, sortOrder, ...expectedVersion(item) });
+        updatedWorks[position] = { ...item, sort_order: sortOrder };
+      }
+    }
     setWorks(updatedWorks);
 
     reorderingRef.current = true;
@@ -263,12 +266,7 @@ export default function AdminPageClient() {
       const res = await fetch("/api/works/reorder", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: [
-            { id: work.id, sortOrder: nextWorkSortOrder, ...expectedVersion(work) },
-            { id: other.id, sortOrder: nextOtherSortOrder, ...expectedVersion(other) },
-          ],
-        }),
+        body: JSON.stringify({ items }),
       });
 
       if (!res.ok) {
@@ -278,11 +276,11 @@ export default function AdminPageClient() {
       }
 
       const body = await res.json().catch(() => null) as { updated?: Array<{ id: string; updatedAt: string }> } | null;
-      const updates = body?.updated ?? [];
+      const versions = new Map(body?.updated?.map((entry) => [entry.id, entry.updatedAt]));
       setWorks((current) =>
         current.map((item) => {
-          const next = updates.find((entry) => entry.id === item.id);
-          return next ? { ...item, updated_at: next.updatedAt } : item;
+          const updatedAt = versions.get(item.id);
+          return updatedAt ? { ...item, updated_at: updatedAt } : item;
         })
       );
     } catch {

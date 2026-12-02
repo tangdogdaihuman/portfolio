@@ -24,38 +24,26 @@ export function useHomeDataRefresh({
   const [detailSections, setDetailSections] = useState<Section[]>(initialSections);
   const [loadError, setLoadError] = useState(initialLoadError);
   const [loadingWorks, setLoadingWorks] = useState(false);
-  const [expandedSection, setExpandedSection] = useState<string | null>(initialSections[0]?.id ?? null);
+  const [expandedSection, setExpandedSection] = useState<string | null | undefined>(initialSections[0]?.id);
   const [works, setWorks] = useState<HomeWork[]>(initialWorks);
   const worksRef = useRef<HomeWork[]>(initialWorks);
-  const refreshInFlightRef = useRef(false);
+  const worksRefreshInFlightRef = useRef(false);
+  const metaRefreshInFlightRef = useRef(false);
   const lastWorksRefreshAtRef = useRef(0);
   const lastMetaRefreshAtRef = useRef(0);
 
   const refreshData = useCallback(async (options?: { force?: boolean }) => {
     const now = Date.now();
-    if (refreshInFlightRef.current) return;
+    if (worksRefreshInFlightRef.current) return;
     if (!options?.force && now - lastWorksRefreshAtRef.current < WORKS_REFRESH_MIN_INTERVAL) return;
-    refreshInFlightRef.current = true;
+    worksRefreshInFlightRef.current = true;
     if (worksRef.current.length === 0) setLoadingWorks(true);
     const fetchMeta = Boolean(options?.force) || now - lastMetaRefreshAtRef.current >= META_REFRESH_MIN_INTERVAL;
 
-    try {
-      const worksRequest = fetch("/api/works");
-      const introRequest = fetchMeta ? fetch("/api/intro") : null;
-      const sectionsRequest = fetchMeta ? fetch("/api/detail-sections") : null;
-
-      const worksRes = await worksRequest;
-      if (!worksRes.ok) throw new Error("refresh failed");
-
-      const nextWorks = (await worksRes.json()) as HomeWork[];
-      worksRef.current = nextWorks;
-      setWorks(nextWorks);
-      setLoadError(false);
-      lastWorksRefreshAtRef.current = Date.now();
-
-      if (introRequest && sectionsRequest) {
-        try {
-          const [introRes, sectionsRes] = await Promise.all([introRequest, sectionsRequest]);
+    if (fetchMeta && !metaRefreshInFlightRef.current) {
+      metaRefreshInFlightRef.current = true;
+      void Promise.all([fetch("/api/intro"), fetch("/api/detail-sections")])
+        .then(async ([introRes, sectionsRes]) => {
           if (!introRes.ok || !sectionsRes.ok) return;
           const [introData, nextSections] = await Promise.all([
             introRes.json() as Promise<{ content?: string; tagline?: string }>,
@@ -65,19 +53,31 @@ export function useHomeDataRefresh({
           setTagline((introData.tagline || "").trim() || defaultTagline);
           setDetailSections(nextSections);
           setExpandedSection((current) => {
-            if (nextSections.length === 0) return null;
-            if (!current) return nextSections[0].id;
-            return nextSections.some((section) => section.id === current) ? current : nextSections[0].id;
+            if (current === null || nextSections.some((section) => section.id === current)) return current;
+            return nextSections[0]?.id;
           });
           lastMetaRefreshAtRef.current = Date.now();
-        } catch {
-        }
-      }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          metaRefreshInFlightRef.current = false;
+        });
+    }
+
+    try {
+      const worksRes = await fetch("/api/works");
+      if (!worksRes.ok) throw new Error("refresh failed");
+
+      const nextWorks = (await worksRes.json()) as HomeWork[];
+      worksRef.current = nextWorks;
+      setWorks(nextWorks);
+      setLoadError(false);
+      lastWorksRefreshAtRef.current = Date.now();
     } catch {
       setLoadError(true);
     } finally {
-      refreshInFlightRef.current = false;
       setLoadingWorks(false);
+      worksRefreshInFlightRef.current = false;
     }
   }, [defaultTagline]);
 

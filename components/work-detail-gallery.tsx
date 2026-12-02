@@ -65,8 +65,13 @@ export default function WorkDetailGallery({
   }, []);
 
   const setZoomSafe = useCallback((value: number) => {
-    setZoom(Math.min(5, Math.max(1, value)));
-  }, []);
+    const nextZoom = Math.min(5, Math.max(1, value));
+    if (nextZoom === 1) {
+      resetView();
+      return;
+    }
+    setZoom(nextZoom);
+  }, [resetView]);
 
   const calcDistance = (
     a: { clientX: number; clientY: number },
@@ -454,6 +459,10 @@ export default function WorkDetailGallery({
                           const nextDistance = calcDistance(event.touches[0], event.touches[1]);
                           const scaleFactor = nextDistance / pinchRef.current.distance;
                           const nextZoom = Math.min(5, Math.max(1, pinchRef.current.startZoom * scaleFactor));
+                          if (nextZoom === 1) {
+                            resetView();
+                            return;
+                          }
                           const midpoint = calcMidpoint(event.touches[0], event.touches[1]);
                           setZoom(nextZoom);
                           setPan({
@@ -475,8 +484,10 @@ export default function WorkDetailGallery({
                       onTouchEnd={isActive ? (event) => {
                         if (pinchRef.current && event.touches.length < 2) {
                           pinchRef.current = null;
-                          if (zoom > 1) return;
-                          setPan({ x: 0, y: 0 });
+                          const remainingTouch = event.touches[0];
+                          touchPanRef.current = remainingTouch && zoom > 1
+                            ? { x: remainingTouch.clientX, y: remainingTouch.clientY }
+                            : null;
                         }
                         if (event.touches.length === 0) {
                           touchPanRef.current = null;

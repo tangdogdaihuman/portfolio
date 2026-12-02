@@ -32,16 +32,13 @@ const getWork = cache(async (id: string): Promise<{ work: Work; images: WorkImag
 
     const images = imageResult.rows.length > 0
       ? imageResult.rows.map((row) => rowToWorkImage(row as Record<string, unknown>))
-      : [{
-          id: "",
+      : [rowToWorkImage({
           work_id: id,
           image_url: work.image_url,
           thumb_url: work.thumb_url,
-          media_type: "image",
-          sort_order: 0,
-          image_size: work.image_size || 0,
+          image_size: work.image_size,
           created_at: work.created_at,
-        }];
+        })];
 
     return { work, images };
   }, [`work-data:${id}`], { revalidate: 300, tags: ["works", `work:${id}`] });

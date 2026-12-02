@@ -35,12 +35,16 @@ export function collectRemovedImageUrls(
   return [...previousUrls].filter((url) => !newUrls.has(url));
 }
 
-export function chooseCoverImage(nextImages: PreparedWorkImage[], currentCover?: CoverImage): PreparedWorkImage {
+export function findCoverImage(images: PreparedWorkImage[], cover?: CoverImage): PreparedWorkImage | undefined {
   return (
-    nextImages.find((image) => image.imageUrl === currentCover?.image_url) ||
-    nextImages.find((image) => image.thumbUrl === currentCover?.thumb_url) ||
-    [...nextImages].sort((a, b) => a.sortOrder - b.sortOrder)[0]
+    images.find((image) => image.imageUrl === cover?.image_url && image.thumbUrl === cover?.thumb_url) ??
+    images.find((image) => image.imageUrl === cover?.image_url) ??
+    images.find((image) => image.thumbUrl === cover?.thumb_url)
   );
+}
+
+export function chooseCoverImage(nextImages: PreparedWorkImage[], currentCover?: CoverImage): PreparedWorkImage {
+  return findCoverImage(nextImages, currentCover) ?? [...nextImages].sort((a, b) => a.sortOrder - b.sortOrder)[0];
 }
 
 export async function replaceWorkImagesInTransaction(

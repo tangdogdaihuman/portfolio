@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import ConfirmDialog from "@/components/admin/confirm-dialog";
 
@@ -8,7 +8,6 @@ interface Section {
   id: string;
   title: string;
   content: string;
-  sort_order: number;
 }
 
 function toggleSelectionBold(el: HTMLDivElement) {
@@ -37,10 +36,12 @@ function sanitizeSectionContent(html: string) {
 export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: string, ok: boolean) => void }) {
   const [sections, setSections] = useState<Section[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"add" | "save" | "delete" | "reorder" | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Section | null>(null);
   const [failedIds, setFailedIds] = useState<string[]>([]);
   const contentRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const busy = pendingAction !== null;
+  const saving = pendingAction === "save";
 
   useEffect(() => {
     let cancelled = false;
@@ -75,14 +76,22 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
   }, [sections]);
 
   const addSection = async () => {
-    const res = await fetch("/api/detail-sections", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "新栏目", content: "" }),
-    });
-    if (res.ok) {
+    if (busy) return;
+    setPendingAction("add");
+
+    try {
+      const res = await fetch("/api/detail-sections", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "新栏目", content: "" }),
+      });
+      if (!res.ok) throw new Error("add failed");
       const { id } = await res.json();
-      setSections((prev) => [...prev, { id, title: "新栏目", content: "", sort_order: prev.length }]);
+      setSections((prev) => [...prev, { id, title: "新栏目", content: "" }]);
+    } catch {
+      showMsg("添加栏目失败，请重试", false);
+    } finally {
+      setPendingAction(null);
     }
   };
 
@@ -91,13 +100,14 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
   };
 
   const saveAll = async () => {
-    setSaving(true);
+    if (busy) return;
+    setPendingAction("save");
     const results = await Promise.allSettled(
       sections.map(async (s) => {
         const res = await fetch(`/api/detail-sections/${s.id}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: s.title, content: sanitizeSectionContent(s.content), sortOrder: s.sort_order }),
+          body: JSON.stringify({ title: s.title, content: sanitizeSectionContent(s.content) }),
         });
         if (!res.ok) throw new Error(`${s.title} 保存失败`);
         return s.id;
@@ -110,33 +120,28 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
     } else {
       showMsg(`保存失败 ${failed.length} 条：${failed.map((s) => s.title).join("、")}，可再次点击保存全部重试`, false);
     }
-    setSaving(false);
+    setPendingAction(null);
   };
 
   const deleteSection = async (section: Section) => {
-    const res = await fetch(`/api/detail-sections/${section.id}`, { method: "DELETE" });
-    if (res.ok) {
+    if (busy) return;
+    setPendingAction("delete");
+    setPendingDelete(null);
+
+    try {
+      const res = await fetch(`/api/detail-sections/${section.id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("delete failed");
       setSections((prev) => prev.filter((s) => s.id !== section.id));
       showMsg("已删除", true);
-    } else {
-      showMsg("删除失败", false);
+    } catch {
+      showMsg("删除栏目失败，请重试", false);
+    } finally {
+      setPendingAction(null);
     }
-    setPendingDelete(null);
   };
 
-  const reloadSections = useCallback(async () => {
-    try {
-      const res = await fetch("/api/detail-sections");
-      if (res.ok) {
-        const data = await res.json();
-        setSections(Array.isArray(data) ? data : []);
-      }
-    } catch {
-      showMsg("刷新详细介绍失败", false);
-    }
-  }, [showMsg]);
-
   const moveSection = async (id: string, direction: "up" | "down") => {
+    if (busy) return;
     const idx = sections.findIndex((s) => s.id === id);
     if (idx === -1) return;
     const swapIdx = direction === "up" ? idx - 1 : idx + 1;
@@ -144,22 +149,26 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
 
     const updated = [...sections];
     [updated[idx], updated[swapIdx]] = [updated[swapIdx], updated[idx]];
-    const reordered = updated.map((section, index) => ({ ...section, sort_order: index }));
-    setSections(reordered);
+    setPendingAction("reorder");
 
-    const res = await fetch("/api/detail-sections/reorder", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        items: [
-          { id: reordered[idx].id, sortOrder: idx },
-          { id: reordered[swapIdx].id, sortOrder: swapIdx },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      showMsg("排序失败，已刷新，请重试", false);
-      void reloadSections();
+    try {
+      const res = await fetch("/api/detail-sections/reorder", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          items: updated.map((section, index) => ({ id: section.id, sortOrder: index })),
+        }),
+      });
+      if (!res.ok) throw new Error("reorder failed");
+      setSections((current) => {
+        const next = [...current];
+        [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+        return next;
+      });
+    } catch {
+      showMsg("栏目排序失败，请重试", false);
+    } finally {
+      setPendingAction(null);
     }
   };
 
@@ -170,15 +179,15 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <p className="text-sm text-text-muted">共 {sections.length} 个子栏目，前台默认折叠，点击展开</p>
         <div className="flex gap-2">
-          <button onClick={addSection} className="glass-chip rounded-full px-4 py-2 text-xs text-accent transition-colors hover:text-accent-strong">+ 添加子栏目</button>
-          <button onClick={saveAll} disabled={saving} className="rounded-full bg-accent px-5 py-2 text-xs font-medium text-on-accent transition-colors hover:bg-accent-strong disabled:pointer-events-none disabled:opacity-50">{saving ? "保存中..." : "保存全部"}</button>
+          <button onClick={addSection} disabled={busy} className="glass-chip rounded-full px-4 py-2 text-xs text-accent transition-colors hover:text-accent-strong disabled:opacity-50">+ 添加子栏目</button>
+          <button onClick={saveAll} disabled={busy} className="rounded-full bg-accent px-5 py-2 text-xs font-medium text-on-accent transition-colors hover:bg-accent-strong disabled:pointer-events-none disabled:opacity-50">{saving ? "保存中..." : "保存全部"}</button>
         </div>
       </div>
       {sections.map((s, i) => (
         <div key={s.id} className={`glass space-y-3 rounded-[24px] p-4 md:p-5 ${failedIds.includes(s.id) ? "outline-2 outline-solid outline-red-400/60" : ""}`}>
           <div className="flex items-center gap-2">
-            <button onClick={() => moveSection(s.id, "up")} disabled={i === 0} className="glass-chip h-8 w-8 shrink-0 rounded-full text-xs text-text-muted transition-colors hover:text-text disabled:opacity-30">↑</button>
-            <button onClick={() => moveSection(s.id, "down")} disabled={i === sections.length - 1} className="glass-chip h-8 w-8 shrink-0 rounded-full text-xs text-text-muted transition-colors hover:text-text disabled:opacity-30">↓</button>
+            <button onClick={() => moveSection(s.id, "up")} disabled={busy || i === 0} className="glass-chip h-8 w-8 shrink-0 rounded-full text-xs text-text-muted transition-colors hover:text-text disabled:opacity-30">↑</button>
+            <button onClick={() => moveSection(s.id, "down")} disabled={busy || i === sections.length - 1} className="glass-chip h-8 w-8 shrink-0 rounded-full text-xs text-text-muted transition-colors hover:text-text disabled:opacity-30">↓</button>
             <input
               value={s.title}
               onChange={(e) => updateSection(s.id, "title", e.target.value)}
@@ -186,7 +195,7 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
               className="glass-chip min-w-0 flex-1 rounded-xl px-3 py-2 text-sm text-text transition-colors focus:border-accent/50 focus:outline-none"
               placeholder="栏目标题"
             />
-            <button onClick={() => setPendingDelete(s)} className="shrink-0 rounded-full border border-red-400/30 px-3 py-1.5 text-xs text-red-300/80 transition-colors hover:border-red-400/50 hover:text-red-300">删除</button>
+            <button onClick={() => setPendingDelete(s)} disabled={busy} className="shrink-0 rounded-full border border-red-400/30 px-3 py-1.5 text-xs text-red-300/80 transition-colors hover:border-red-400/50 hover:text-red-300 disabled:opacity-50">删除</button>
           </div>
           {failedIds.includes(s.id) && (
             <p className="text-xs text-red-400" role="alert">本条保存失败，点击右上角「保存全部」重试</p>

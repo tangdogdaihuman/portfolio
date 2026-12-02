@@ -297,6 +297,12 @@ test("详情页支持放大和拖拽大图", async ({ page, baseURL }) => {
   const style = (await viewerImage.getAttribute("style")) || "";
   expect(style).toContain("translate(");
   expect(style).not.toContain("translate(0px, 0px)");
+
+  const shrink = page.getByRole("button", { name: "缩小" });
+  for (let step = 0; step < 4; step += 1) {
+    await shrink.click();
+  }
+  await expect(viewerImage).toHaveAttribute("style", /scale\(1\) translate\(0px, 0px\)/);
 });
 
 test("作品更新冲突会返回 409 CONFLICT", async ({ baseURL }) => {
@@ -369,6 +375,30 @@ test("给不存在的作品添加图片会返回 404", async ({ baseURL }) => {
 
     expect(response.status()).toBe(404);
   } finally {
+    await api.dispose();
+  }
+});
+
+test("只有封面的旧作品会把视频显示为可播放媒体", async ({ baseURL, request }) => {
+  if (!baseURL) throw new Error("baseURL is required");
+  const api = await newAdminApi(baseURL);
+  const videoUrl = "https://example.com/originals/legacy-video.mp4";
+  let workId = "";
+
+  try {
+    workId = await createApiWork(api, `legacy-video-e2e-${Date.now()}`, 200, {
+      cover: { imageUrl: videoUrl, thumbUrl: videoUrl },
+    });
+
+    const images = await api.get(`/api/works/${workId}/images`);
+    expect(images.status()).toBe(200);
+    expect(await images.json()).toMatchObject([{ image_url: videoUrl, media_type: "video" }]);
+
+    const detail = await request.get(`/work/${workId}`);
+    expect(detail.status()).toBe(200);
+    expect(await detail.text()).toContain(`<video src="${videoUrl}#t=0.5"`);
+  } finally {
+    if (workId) await api.delete(`/api/works/${workId}`);
     await api.dispose();
   }
 });

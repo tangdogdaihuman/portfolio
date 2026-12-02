@@ -59,17 +59,21 @@ export async function DELETE(
         (typeof w.thumb_url === "string" && w.thumb_url === row.thumb_url);
       if (isCover) {
         const nextImg = await transaction.execute({
-          sql: "SELECT image_url, thumb_url FROM work_images WHERE work_id = ? ORDER BY sort_order ASC LIMIT 1",
-          args: [workId],
+          sql: `SELECT image_url, thumb_url, image_size FROM work_images WHERE work_id = ?
+                ORDER BY CASE
+                  WHEN image_url = ? AND thumb_url = ? THEN 0
+                  WHEN image_url = ? THEN 1
+                  ELSE 2
+                END, sort_order ASC, created_at ASC, id ASC LIMIT 1`,
+          args: [workId, w.image_url, w.thumb_url, w.image_url],
         });
-        await transaction.execute({
-          sql: "UPDATE works SET image_url = ?, thumb_url = ? WHERE id = ?",
-          args: [
-            (nextImg.rows[0]?.image_url as string) || "",
-            (nextImg.rows[0]?.thumb_url as string) || "",
-            workId,
-          ],
-        });
+        const nextCover = nextImg.rows[0];
+        if (nextCover && (nextCover.image_url !== w.image_url || nextCover.thumb_url !== w.thumb_url)) {
+          await transaction.execute({
+            sql: "UPDATE works SET image_url = ?, thumb_url = ?, image_size = ? WHERE id = ?",
+            args: [nextCover.image_url, nextCover.thumb_url, nextCover.image_size, workId],
+          });
+        }
       }
 
       await transaction.execute({

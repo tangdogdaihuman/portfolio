@@ -1,4 +1,4 @@
-import { formatBytes, getUploadLimitForType, IMMUTABLE_CACHE_CONTROL } from "@/lib/upload-policy";
+import { formatBytes, getUploadLimitForType, IMMUTABLE_CACHE_CONTROL, MAX_CLEANUP_URLS } from "@/lib/upload-policy";
 
 export interface UploadedFile {
   imageUrl: string;
@@ -28,19 +28,19 @@ async function readError(res: Response, fallback: string): Promise<string> {
 }
 
 export async function cleanupUploadedFiles(files: Pick<UploadedFile, "imageUrl" | "thumbUrl">[]) {
-  const urls = files.flatMap((file) => [file.imageUrl, file.thumbUrl]).filter(Boolean);
-  if (urls.length === 0) return;
-
-  await fetch("/api/upload/cleanup", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ urls }),
-  });
+  const urls = [...new Set(files.flatMap((file) => [file.imageUrl, file.thumbUrl]).filter(Boolean))];
+  for (let index = 0; index < urls.length; index += MAX_CLEANUP_URLS) {
+    await fetch("/api/upload/cleanup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ urls: urls.slice(index, index + MAX_CLEANUP_URLS) }),
+    }).catch(() => {});
+  }
 }
 
 export async function uploadImageToR2(file: File): Promise<UploadedFile> {
   const requestId = createRequestId();
-  const isVideo = /\.(mp4|webm|mov|avi|mkv)$/i.test(file.name) || file.type.startsWith("video/");
+  const isVideo = file.type.startsWith("video/");
   const limit = getUploadLimitForType(file.type);
   if (limit && file.size > limit) {
     throw new Error(`文件过大，当前类型限制为 ${formatBytes(limit)}`);
@@ -54,54 +54,37 @@ export async function uploadImageToR2(file: File): Promise<UploadedFile> {
   if (!presignedRes.ok) throw new Error(await readError(presignedRes, "获取上传地址失败"));
   const { uploadUrl, originalKey, imageUrl } = await presignedRes.json();
 
-  const uploadRes = await fetch(uploadUrl, {
-    method: "PUT",
-    body: file,
-    headers: {
-      "Content-Type": file.type,
-      "Cache-Control": IMMUTABLE_CACHE_CONTROL,
-    },
-  });
-  if (!uploadRes.ok) throw new Error("上传原图失败");
+  try {
+    const uploadRes = await fetch(uploadUrl, {
+      method: "PUT",
+      body: file,
+      headers: {
+        "Content-Type": file.type,
+        "Cache-Control": IMMUTABLE_CACHE_CONTROL,
+      },
+    });
+    if (!uploadRes.ok) throw new Error(isVideo ? "上传视频失败" : "上传原图失败");
 
-  if (isVideo) {
-    const videoRes = await fetch("/api/upload/process", {
+    const processRes = await fetch("/api/upload/process", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ originalKey, requestId }),
     });
-    if (!videoRes.ok) {
-      await cleanupUploadedFiles([{ imageUrl, thumbUrl: "" }]);
-      throw new Error(await readError(videoRes, "视频校验失败"));
+    if (!processRes.ok) {
+      throw new Error(await readError(processRes, isVideo ? "视频校验失败" : "生成缩略图失败"));
     }
-    const videoData = await videoRes.json();
+
+    const data = await processRes.json();
     return {
-      imageUrl: videoData.imageUrl,
-      thumbUrl: videoData.thumbUrl,
+      imageUrl: data.imageUrl,
+      thumbUrl: data.thumbUrl,
       size: file.size,
-      mediaType: "video",
+      mediaType: isVideo ? "video" : "image",
       fileName: file.name.replace(/\.[^.]+$/, ""),
       originalFileName: file.name,
     };
-  }
-
-  const processRes = await fetch("/api/upload/process", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ originalKey, requestId }),
-  });
-  if (!processRes.ok) {
+  } catch (error) {
     await cleanupUploadedFiles([{ imageUrl, thumbUrl: "" }]);
-    throw new Error(await readError(processRes, "生成缩略图失败"));
+    throw error;
   }
-  const data = await processRes.json();
-
-  return {
-    imageUrl: data.imageUrl,
-    thumbUrl: data.thumbUrl,
-    size: file.size,
-    mediaType: "image",
-    fileName: file.name.replace(/\.[^.]+$/, ""),
-    originalFileName: file.name,
-  };
 }

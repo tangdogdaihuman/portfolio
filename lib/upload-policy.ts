@@ -1,5 +1,6 @@
 export const MAX_IMAGE_UPLOAD_BYTES = 50 * 1024 * 1024;
 export const MAX_VIDEO_UPLOAD_BYTES = 500 * 1024 * 1024;
+export const MAX_CLEANUP_URLS = 50;
 export const UPLOAD_LIMIT_HINT = "图片 ≤ 50MB，视频 ≤ 500MB";
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 

@@ -124,41 +124,76 @@ test("非法图片替换请求返回 400 且不改动现有图片", async ({ bas
   }
 });
 
-test("默认同排序值作品上移后顺序持久化", async ({ page, baseURL }) => {
+test("缩略图共用时按原图识别作品封面", async ({ baseURL }) => {
   if (!baseURL) throw new Error("baseURL is required");
   const api = await newAdminApi(baseURL);
   const stamp = Date.now();
-  const titleA = `order-a-e2e-${stamp}`;
-  const titleB = `order-b-e2e-${stamp}`;
-  const workAId = await createApiWork(api, titleA, 0);
-  await new Promise((resolve) => setTimeout(resolve, 1200));
-  const workBId = await createApiWork(api, titleB, 0);
+  const sharedThumbnail = `https://example.com/thumbnails/shared-${stamp}.webp`;
+  const images = [
+    { imageUrl: `https://example.com/originals/first-${stamp}.png`, thumbUrl: sharedThumbnail, imageSize: 100 },
+    { imageUrl: `https://example.com/originals/middle-${stamp}.png`, thumbUrl: WORK_THUMB, imageSize: 200 },
+    { imageUrl: `https://example.com/originals/cover-${stamp}.png`, thumbUrl: sharedThumbnail, imageSize: 300 },
+  ];
+  const payload = { title: `shared-cover-e2e-${stamp}`, description: "e2e description", images };
+  const cover = images[2];
+  let workId = "";
 
   try {
+    const created = await api.post("/api/works", { data: { ...payload, ...cover } });
+    expect(created.status(), await created.text()).toBe(201);
+    workId = (await created.json()).id as string;
+    const workPath = `/api/works/${workId}`;
+
+    const afterCreate = await api.get(workPath);
+    expect(await afterCreate.json()).toMatchObject({ image_url: cover.imageUrl, thumb_url: sharedThumbnail });
+
+    const middleSave = await api.put(`${workPath}/save`, { data: { ...payload, ...images[1] } });
+    expect(middleSave.status(), await middleSave.text()).toBe(200);
+
+    const coverSave = await api.put(`${workPath}/save`, { data: { ...payload, ...cover } });
+    expect(coverSave.status(), await coverSave.text()).toBe(200);
+    const afterSave = await api.get(workPath);
+    expect(await afterSave.json()).toMatchObject({ image_url: cover.imageUrl, thumb_url: sharedThumbnail });
+
+    const galleryResponse = await api.get(`${workPath}/images`);
+    expect(galleryResponse.status()).toBe(200);
+    const gallery = await galleryResponse.json() as Array<{ id: string; image_url: string }>;
+    const first = gallery.find((image) => image.image_url === images[0].imageUrl);
+    expect(first).toBeDefined();
+    const removed = await api.delete(`/api/works/images/${first!.id}`);
+    expect(removed.status(), await removed.text()).toBe(200);
+
+    const afterDelete = await api.get(workPath);
+    expect(await afterDelete.json()).toMatchObject({ image_url: cover.imageUrl, thumb_url: sharedThumbnail });
+  } finally {
+    if (workId) await api.delete(`/api/works/${workId}`);
+    await api.dispose();
+  }
+});
+
+test("三件默认同排序值作品只移动相邻一位并持久化", async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error("baseURL is required");
+  const api = await newAdminApi(baseURL);
+  const stamp = Date.now();
+  const titles = ["a", "b", "c"].map((suffix) => `order-${suffix}-e2e-${stamp}`);
+  const ids: string[] = [];
+
+  try {
+    for (const title of titles) ids.push(await createApiWork(api, title, 0));
+    const initialOrder = (await listWorks(api)).map((item) => item.id).filter((id) => ids.includes(id));
+    const firstTitle = titles[ids.indexOf(initialOrder[0])];
     const adminBaseURL = toAdminBaseURL(baseURL);
     await page.goto(`${adminBaseURL}/admin?key=${ADMIN_SECRET}`);
     await page.goto(`${adminBaseURL}/admin?tab=works`);
-    await expect(workRow(page, titleA)).toBeVisible();
-    await expect(workRow(page, titleB)).toBeVisible();
-    await page.waitForTimeout(1200);
-
     const reorder = await waitForReorderResponse(page, () =>
-      workRow(page, titleA).getByRole("button", { name: "上移排序" }).click()
+      workRow(page, firstTitle).getByRole("button", { name: "下移排序" }).click()
     );
     expect(reorder.status()).toBe(200);
 
-    const works = await listWorks(api);
-    const movedA = works.find((work) => work.id === workAId);
-    const stayedB = works.find((work) => work.id === workBId);
-    expect(movedA?.sort_order).toBe(1);
-    expect(stayedB?.sort_order).toBe(0);
-
-    const indexA = works.findIndex((work) => work.id === workAId);
-    const indexB = works.findIndex((work) => work.id === workBId);
-    expect(indexA).toBeLessThan(indexB);
+    const persisted = (await listWorks(api)).map((item) => item.id).filter((id) => ids.includes(id));
+    expect(persisted).toEqual([initialOrder[1], initialOrder[0], initialOrder[2]]);
   } finally {
-    await api.delete(`/api/works/${workAId}`);
-    await api.delete(`/api/works/${workBId}`);
+    for (const id of ids) await api.delete(`/api/works/${id}`);
     await api.dispose();
   }
 });

@@ -1,6 +1,7 @@
 import { tagsToArray } from "@/lib/db";
 import { normalizeMediaUrl } from "@/lib/media-url";
 import type { HomeWork, Work, WorkImage } from "@/lib/types";
+import { isVideoUrl } from "@/lib/upload-policy";
 
 function readString(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -58,12 +59,13 @@ export function rowToHomeWork(row: Record<string, unknown>): HomeWork {
 }
 
 export function rowToWorkImage(row: Record<string, unknown>): WorkImage {
+  const imageUrl = normalizeMediaUrl(readString(row.image_url));
   return {
     id: readString(row.id),
     work_id: readString(row.work_id),
-    image_url: normalizeMediaUrl(readString(row.image_url)),
+    image_url: imageUrl,
     thumb_url: normalizeMediaUrl(readString(row.thumb_url)),
-    media_type: readString(row.media_type) || "image",
+    media_type: readString(row.media_type) || (isVideoUrl(imageUrl) ? "video" : "image"),
     sort_order: readNumber(row.sort_order),
     image_size: readNumber(row.image_size),
     created_at: readString(row.created_at),
