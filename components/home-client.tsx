@@ -17,6 +17,7 @@ import {
 import type { HomeWork } from "@/lib/types";
 import { isVideoUrl } from "@/lib/upload-policy";
 import ThemeToggle from "@/components/theme-toggle";
+import HomeNavOptics from "@/components/home-nav-optics";
 import { EASE_OUT, SPRING_SOFT, Reveal } from "@/components/reveal";
 import { useActiveHomeSection, useHomeDataRefresh } from "@/components/home-hooks";
 import { loadMotionFeatures } from "@/components/motion-features";
@@ -100,6 +101,7 @@ const SiteNav = memo(function SiteNav({
   showAbout: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const navRef = useRef<HTMLElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const active = useActiveHomeSection(worksCount, sectionsCount);
 
@@ -123,32 +125,31 @@ const SiteNav = memo(function SiteNav({
   const visibleLinks = links.filter((link) => showAbout || link.id !== "about");
 
   return (
-    <header className="fixed top-4 left-1/2 z-[70] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2">
-      <m.nav
-        initial={{ y: -64, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.9, delay: 0.2, ease: EASE_OUT }}
-        className="panel-strong flex items-center justify-between gap-2 rounded-full py-1.5 pl-5 pr-1.5"
+    <header className="fixed top-4 left-1/2 z-[70] w-[calc(100%-2rem)] max-w-[42rem] -translate-x-1/2">
+      <HomeNavOptics navRef={navRef} />
+      <nav
+        ref={navRef}
+        aria-label="主导航"
+        className="home-glass-nav flex items-center justify-between gap-2 rounded-full py-1.5 pl-5 pr-1.5"
       >
-        <a href="#" data-hover className="font-display text-[0.95rem] tracking-wide text-text">
+        <span aria-hidden="true" className="home-glass-rain"><i /><i /><i /></span>
+        <a href="#" data-hover className="relative font-display text-[0.95rem] tracking-wide text-text">
           TZH<span className="text-accent">.</span>
         </a>
-        <div className="hidden items-center gap-1 md:flex">
+        <div className="home-nav-segments absolute left-1/2 hidden -translate-x-1/2 items-center gap-0.5 rounded-full p-0.5 md:flex">
           {visibleLinks.map((link) => (
             <a
               key={link.id}
               href={`#${link.id}`}
               aria-current={active === link.id ? "location" : undefined}
               data-hover
-              className={`meta-label relative rounded-full px-3.5 py-2 transition-colors duration-300 ${
-                active === link.id ? "text-text" : "hover:text-text"
-              }`}
+              className="home-nav-link relative inline-flex min-h-9 items-center rounded-full px-4 text-[0.79rem] font-medium tracking-[0.12em] transition-colors"
             >
               {active === link.id && (
                 <m.span
                   layoutId="nav-bubble"
                   transition={SPRING_SOFT}
-                  className="absolute inset-0 rounded-full border border-accent/40 bg-accent/10"
+                  className="home-nav-selected absolute inset-0 rounded-full"
                 />
               )}
               <span className="relative">{link.label}</span>
@@ -156,16 +157,17 @@ const SiteNav = memo(function SiteNav({
           ))}
         </div>
         <div className="flex items-center gap-2">
-          <ThemeToggle flat />
+          <ThemeToggle flat className="home-glass-icon" />
           <button
             ref={menuButtonRef}
             type="button"
             aria-label={open ? "关闭导航菜单" : "打开导航菜单"}
             aria-expanded={open}
+            aria-controls={open ? "home-mobile-navigation" : undefined}
             onClick={() => setOpen((value) => !value)}
-            className="chip inline-flex h-10 w-10 items-center justify-center rounded-full text-text md:hidden"
+            className="home-glass-icon chip inline-flex h-11 w-11 items-center justify-center rounded-full text-text md:hidden"
           >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
               {open ? (
                 <>
                   <line x1="18" y1="6" x2="6" y2="18" />
@@ -180,15 +182,17 @@ const SiteNav = memo(function SiteNav({
             </svg>
           </button>
         </div>
-      </m.nav>
+      </nav>
       <AnimatePresence>
         {open && (
-          <m.div
+          <m.nav
+            id="home-mobile-navigation"
+            aria-label="移动导航"
             initial={{ opacity: 0, y: -10, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.98 }}
             transition={{ duration: 0.35, ease: EASE_OUT }}
-            className="panel-strong mt-2 rounded-3xl p-2 md:hidden"
+            className="home-control-surface mt-2 rounded-3xl p-2 md:hidden"
           >
             {visibleLinks.map((link) => (
               <a
@@ -197,13 +201,13 @@ const SiteNav = memo(function SiteNav({
                 aria-current={active === link.id ? "location" : undefined}
                 onClick={() => setOpen(false)}
                 className={`block rounded-2xl px-4 py-3.5 text-sm transition-colors ${
-                  active === link.id ? "bg-accent/10 text-text" : "text-text-muted hover:text-text"
+                  active === link.id ? "home-nav-selected text-text" : "home-nav-link"
                 }`}
               >
                 {link.label}
               </a>
             ))}
-          </m.div>
+          </m.nav>
         )}
       </AnimatePresence>
     </header>
@@ -591,7 +595,7 @@ export default function HomeClient({
                   initial={{ opacity: 0, y: 16 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.8, delay: 0.95, ease: EASE_OUT }}
-                  className="panel inline-flex min-h-12 items-center rounded-full px-7 text-[0.78rem] font-medium tracking-[0.14em] text-text transition-transform duration-400 hover:scale-[1.03] active:scale-[0.98]"
+                  className="home-control-surface inline-flex min-h-12 items-center rounded-full px-7 text-[0.78rem] font-medium tracking-[0.14em] text-text transition-transform duration-400 hover:scale-[1.03] active:scale-[0.98]"
                 >
                   联系我
                 </m.a>
@@ -670,7 +674,7 @@ export default function HomeClient({
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, margin: "-60px" }}
                 transition={{ duration: 0.85, delay: 0.08, ease: EASE_OUT }}
-                className="panel-strong relative z-40 mt-9 flex flex-wrap items-center gap-2 rounded-[24px] p-2 md:rounded-full"
+                className="home-control-surface relative z-40 mt-9 flex flex-wrap items-center gap-2 rounded-[24px] p-2 md:rounded-full"
               >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
@@ -783,27 +787,24 @@ export default function HomeClient({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-x-8 gap-y-12 md:grid-cols-12 md:gap-y-24">
-                  <AnimatePresence mode="popLayout">
-                    {sorted.map((work, i) => {
-                      const weight = work.size_weight ?? 1;
-                      const span = weight >= 1.5 ? 8 : weight >= 1 ? 7 : 5;
-                      const spanClass = span >= 8 ? "md:col-span-8" : span >= 7 ? "md:col-span-7" : "md:col-span-5";
-                      return (
-                        <m.div
-                          key={work.id}
-                          layout
-                          initial={{ opacity: 0, y: 36, scale: 0.98 }}
-                          whileInView={{ opacity: 1, y: 0, scale: 1 }}
-                          viewport={{ once: true, margin: "-40px" }}
-                          exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.28, ease: "easeIn" } }}
-                          transition={{ duration: 0.7, ease: EASE_OUT }}
-                          className={`${spanClass} ${i % 3 === 1 ? "md:mt-20" : i % 3 === 2 ? "md:mt-8" : ""}`}
-                        >
-                          <WorkCard work={work} index={i} priority={i < 3} />
-                        </m.div>
-                      );
-                    })}
-                  </AnimatePresence>
+                  {sorted.map((work, i) => {
+                    const weight = work.size_weight ?? 1;
+                    const span = weight >= 1.5 ? 8 : weight >= 1 ? 7 : 5;
+                    const spanClass = span >= 8 ? "md:col-span-8" : span >= 7 ? "md:col-span-7" : "md:col-span-5";
+                    return (
+                      <m.div
+                        key={work.id}
+                        layout
+                        initial={{ opacity: 0, y: 36, scale: 0.98 }}
+                        whileInView={{ opacity: 1, y: 0, scale: 1 }}
+                        viewport={{ once: true, margin: "-40px" }}
+                        transition={{ duration: 0.7, ease: EASE_OUT }}
+                        className={`${spanClass} ${i % 3 === 1 ? "md:mt-20" : i % 3 === 2 ? "md:mt-8" : ""}`}
+                      >
+                        <WorkCard work={work} index={i} priority={i < 3} />
+                      </m.div>
+                    );
+                  })}
                 </div>
               )}
             </div>

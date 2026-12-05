@@ -18,6 +18,7 @@ const LIGHT_HUE_RANGE = 152;
 const X_OFF = 0.0015;
 const Y_OFF = 0.0015;
 const Z_OFF = 0.0015;
+const MOTION_FRAME_MS = 1000 / 60;
 
 const LIGHT_SATURATION = 58;
 const LIGHT_LUMINANCE = 66;
@@ -97,9 +98,8 @@ function createRenderer(init) {
   let dpr = init.dpr || 1;
   let lightMode = init.light;
   let palette = init.palette;
-  let hidden = false;
+  let hidden = init.hidden ?? false;
   let paused = false;
-  let scrolling = false;
   let staticMode = false;
   let degradeScale = 1;
   let baseRatio = 1;
@@ -111,13 +111,12 @@ function createRenderer(init) {
   let frameCounter = 0;
   let timer = null;
   let running = false;
+  let lastFrameTs = 0;
   let budget = 1000 / 24;
-  let motionScale = 2.5;
 
   function applyTiming() {
     const fps = profile.targetFps > 0 ? profile.targetFps : 60;
     budget = 1000 / fps;
-    motionScale = fps < 60 ? 60 / fps : 1;
   }
 
   function setCanvasResolution() {
@@ -189,14 +188,14 @@ function createRenderer(init) {
     const yBase = h * 0.5 + NOISE_STRENGTH;
     const y2Base = yBase - len;
     const n = noise3D(x * X_OFF, yBase * Y_OFF, tick * Z_OFF) * NOISE_STRENGTH;
-    const speed = (BASE_SPEED + rand(RANGE_SPEED)) * profile.speedQuality * motionScale * (Math.round(rand(1)) ? 1 : -1);
+    const speed = (BASE_SPEED + rand(RANGE_SPEED)) * profile.speedQuality * (Math.round(rand(1)) ? 1 : -1);
     const hueBase = lightMode ? LIGHT_HUE_BASE : BASE_HUE;
     const hueRange = lightMode ? LIGHT_HUE_RANGE : RANGE_HUE;
     const hue = hueBase + rand(hueRange);
     const rayWidth = lightMode
       ? (BASE_WIDTH + rand(RANGE_WIDTH)) * 2.1
       : BASE_WIDTH + rand(RANGE_WIDTH);
-    props.set([x, yBase + n, y2Base + n, 0, (BASE_TTL + rand(RANGE_TTL)) / motionScale, rayWidth, speed, hue], i);
+    props.set([x, yBase + n, y2Base + n, 0, BASE_TTL + rand(RANGE_TTL), rayWidth, speed, hue], i);
   }
 
   function rebuildRays() {
@@ -247,13 +246,13 @@ function createRenderer(init) {
     ctxA.drawImage(getRaySprite(hue), x - width / 2, y2, width, Math.max(1, y1 - y2));
   }
 
-  function updateRay(i) {
+  function updateRay(i, motionStep) {
     drawRay(i);
-    const oldX = props[i];
-    const life = props[i + 3] + 1;
-    props[i] = oldX + props[i + 6];
+    const x = props[i] + props[i + 6] * motionStep;
+    const life = props[i + 3] + motionStep;
+    props[i] = x;
     props[i + 3] = life;
-    if (oldX < -50 || oldX > w + 50 || life > props[i + 4]) {
+    if (x < -50 || x > w + 50 || life > props[i + 4]) {
       initRay(i);
     }
   }
@@ -282,17 +281,21 @@ function createRenderer(init) {
   }
 
   function renderFrame() {
-    tick += motionScale * (scrolling ? 2 : 1);
+    const now = performance.now();
+    const elapsed = lastFrameTs === 0 ? budget : now - lastFrameTs;
+    const motionStep = Math.min(elapsed / MOTION_FRAME_MS, 4);
+    lastFrameTs = now;
+    tick += motionStep;
     ctxA.clearRect(0, 0, w, h);
     ctxA.globalCompositeOperation = lightMode ? "source-over" : "lighter";
     for (let i = 0; i < total; i += RAY_PROPS) {
-      updateRay(i);
+      updateRay(i, motionStep);
     }
     ctxA.globalCompositeOperation = "source-over";
     ctxA.globalAlpha = 1;
     composeFrame();
     frameCounter += 1;
-    if (frameCounter % 6 === 0) postToMain({ type: "frame", tick: frameCounter });
+    if (frameCounter === 1 || frameCounter % 6 === 0) postToMain({ type: "frame", tick: frameCounter });
   }
 
   function step() {
@@ -307,13 +310,13 @@ function createRenderer(init) {
       return;
     }
     running = true;
-    timer = setTimeout(step, scrolling ? budget * 2 : budget);
+    timer = setTimeout(step, budget);
   }
 
   function runIfNeeded() {
     if (running || hidden || paused) return;
     running = true;
-    timer = setTimeout(step, scrolling ? budget * 2 : budget);
+    timer = setTimeout(step, budget);
   }
 
   applyTiming();
@@ -355,6 +358,7 @@ function createRenderer(init) {
           timer = null;
         }
         running = false;
+        lastFrameTs = 0;
         return;
       }
       if (staticMode || profile.reducedMotion) return;
@@ -368,13 +372,11 @@ function createRenderer(init) {
           timer = null;
         }
         running = false;
+        lastFrameTs = 0;
         return;
       }
       if (staticMode || profile.reducedMotion || hidden) return;
       runIfNeeded();
-    },
-    setScrolling(nextScrolling) {
-      scrolling = nextScrolling;
     },
     degrade(level) {
       if (level >= 1) {
@@ -414,9 +416,6 @@ self.onmessage = function (event) {
       break;
     case "paused":
       if (renderer) renderer.setPaused(data.paused);
-      break;
-    case "scrolling":
-      if (renderer) renderer.setScrolling(data.scrolling);
       break;
     case "degrade":
       if (renderer) renderer.degrade(data.level);

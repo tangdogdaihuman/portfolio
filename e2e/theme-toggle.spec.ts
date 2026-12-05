@@ -79,8 +79,9 @@ test.describe("theme toggle", () => {
     }
   });
 
-  test("切换主题不会重置 Hero canvas", async ({ page, baseURL }) => {
+  test("切换主题不会重置主线程极光画布", async ({ page, baseURL }) => {
     await page.addInitScript(() => {
+      Reflect.deleteProperty(HTMLCanvasElement.prototype, "transferControlToOffscreen");
       const widthDescriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "width");
       const heightDescriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "height");
       if (!widthDescriptor?.get || !widthDescriptor.set || !heightDescriptor?.get || !heightDescriptor.set) return;
@@ -117,9 +118,22 @@ test.describe("theme toggle", () => {
 
     const beforeToggle = await page.evaluate(() => window.__heroCanvasResetCount);
     await page.locator("[data-theme-toggle]:visible").click();
-    await page.waitForTimeout(120);
+    await expect(page.locator("html")).toHaveClass(/light/);
 
     expect(await page.evaluate(() => window.__heroCanvasResetCount)).toBe(beforeToggle);
+  });
+
+  test("切换主题后后台极光沿用画布并继续渲染", async ({ page }) => {
+    await page.goto("/");
+    const canvas = page.locator("canvas[data-aurora-transferred]");
+    await expect(canvas).toHaveAttribute("data-aurora-frame", /\d+/);
+    const originalCanvas = await canvas.elementHandle();
+    const beforeToggle = Number(await canvas.getAttribute("data-aurora-frame"));
+
+    await page.locator("[data-theme-toggle]:visible").click();
+    await expect(page.locator("html")).toHaveClass(/light/);
+    expect(await canvas.evaluate((current, original) => current === original, originalCanvas)).toBe(true);
+    await expect.poll(async () => Number(await canvas.getAttribute("data-aurora-frame"))).toBeGreaterThan(beforeToggle);
   });
 
   test("作品详情页切换主题后图标保持可见", async ({ page, baseURL }) => {

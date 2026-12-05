@@ -22,6 +22,7 @@ const LIGHT_HUE_RANGE = 152;
 const X_OFF = 0.0015;
 const Y_OFF = 0.0015;
 const Z_OFF = 0.0015;
+const MOTION_FRAME_MS = 1000 / 60;
 
 const cssRibbons = [
   { left: "3%", width: "9%", opacity: 0.44, delay: "0s", duration: "18s", hue: 0 },
@@ -98,8 +99,6 @@ function startWorkerRenderer(
     stopped = true;
     clearTimeout(watchdog);
     cancelAnimationFrame(monitorRaf);
-    if (scrollCalmTimer !== null) clearTimeout(scrollCalmTimer);
-    window.removeEventListener("scroll", onScrollCalm);
     resizeObserver.disconnect();
     document.removeEventListener("visibilitychange", onVisibilityChange);
     unsubscribeTheme();
@@ -139,6 +138,7 @@ function startWorkerRenderer(
       dpr: window.devicePixelRatio || 1,
       light: document.documentElement.classList.contains("light"),
       palette: getThemePalette(),
+      hidden: document.hidden,
       profile,
     },
     [offscreen]
@@ -157,21 +157,14 @@ function startWorkerRenderer(
 
   const onVisibilityChange = () => {
     worker.postMessage({ type: "hidden", hidden: document.hidden });
+    cancelAnimationFrame(monitorRaf);
+    if (!document.hidden) {
+      frames = 0;
+      windowStart = performance.now();
+      monitorRaf = requestAnimationFrame(monitor);
+    }
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
-
-  let scrollCalmTimer: ReturnType<typeof setTimeout> | null = null;
-  const onScrollCalm = () => {
-    worker.postMessage({ type: "scrolling", scrolling: true });
-    if (scrollCalmTimer !== null) clearTimeout(scrollCalmTimer);
-    scrollCalmTimer = setTimeout(() => {
-      scrollCalmTimer = null;
-      worker.postMessage({ type: "scrolling", scrolling: false });
-    }, 200);
-  };
-  if (profile.coarsePointer) {
-    window.addEventListener("scroll", onScrollCalm, { passive: true });
-  }
 
   const unsubscribeTheme = subscribeResolvedTheme(postTheme);
 
@@ -194,7 +187,7 @@ function startWorkerRenderer(
     }
     monitorRaf = requestAnimationFrame(monitor);
   };
-  monitorRaf = requestAnimationFrame(monitor);
+  if (!document.hidden) monitorRaf = requestAnimationFrame(monitor);
 
   return cleanupSelf;
 }
@@ -208,7 +201,6 @@ function getPerformanceProfile() {
 
   return {
     reducedMotion,
-    coarsePointer,
     lowEnd,
     baseScale: lowEnd ? 0.5 : coarsePointer ? 0.45 : 1,
     dynamicScale: lowEnd ? 0.55 : coarsePointer ? 0.4 : 0.6,
@@ -294,23 +286,22 @@ function CssAurora() {
 }
 
 export default function AuroraCanvas() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
   const useCssFallback = useSyncExternalStore(subscribeToNothing, shouldUseCssFallback, () => false);
 
   useEffect(() => {
-    if (useCssFallback) return;
+    const host = hostRef.current;
+    if (useCssFallback || !host) return;
 
-    let visible = canvasRef.current;
-    if (!visible) return;
-    if (visible.dataset.auroraTransferred === "1") {
-      const fresh = visible.cloneNode(false) as HTMLCanvasElement;
-      delete fresh.dataset.auroraTransferred;
-      delete fresh.dataset.auroraFrame;
-      visible.replaceWith(fresh);
-      canvasRef.current = fresh;
-      visible = fresh;
-    }
+    const mountCanvas = () => {
+      const canvas = document.createElement("canvas");
+      canvas.className = "fixed inset-0 -z-10 h-full w-full pointer-events-none";
+      canvas.style.height = "100lvh";
+      host.append(canvas);
+      return canvas;
+    };
 
+    let visible = mountCanvas();
     const profile = getPerformanceProfile();
 
     const startMain = (target: HTMLCanvasElement) => {
@@ -344,8 +335,8 @@ export default function AuroraCanvas() {
     let running = false;
     let lastFrameTs = 0;
     let lightMode = document.documentElement.classList.contains("light");
-    const frameBudget = profile.targetFps > 0 ? 1000 / profile.targetFps : 1000 / 60;
-    const motionScale = profile.targetFps > 0 && profile.targetFps < 60 ? 60 / profile.targetFps : 1;
+    const frameBudget = profile.targetFps > 0 ? 1000 / profile.targetFps : MOTION_FRAME_MS;
+    const scrollFrameBudget = Math.max(frameBudget, 1000 / 15);
 
     function rand(r: number) {
       return Math.random() * r;
@@ -420,14 +411,14 @@ export default function AuroraCanvas() {
       const yBase = h * 0.5 + NOISE_STRENGTH;
       const y2Base = yBase - len;
       const n = noise3D(x * X_OFF, yBase * Y_OFF, tick * Z_OFF) * NOISE_STRENGTH;
-      const speed = (BASE_SPEED + rand(RANGE_SPEED)) * profile.speedQuality * motionScale * (Math.round(rand(1)) ? 1 : -1);
+      const speed = (BASE_SPEED + rand(RANGE_SPEED)) * profile.speedQuality * (Math.round(rand(1)) ? 1 : -1);
       const hueBase = lightMode ? LIGHT_HUE_BASE : BASE_HUE;
       const hueRange = lightMode ? LIGHT_HUE_RANGE : RANGE_HUE;
       const hue = hueBase + rand(hueRange);
       const rayWidth = lightMode
         ? (BASE_WIDTH + rand(RANGE_WIDTH)) * 2.1
         : BASE_WIDTH + rand(RANGE_WIDTH);
-      props.set([x, yBase + n, y2Base + n, 0, (BASE_TTL + rand(RANGE_TTL)) / motionScale, rayWidth, speed, hue], i);
+      props.set([x, yBase + n, y2Base + n, 0, BASE_TTL + rand(RANGE_TTL), rayWidth, speed, hue], i);
     };
 
     const rebuildRays = () => {
@@ -479,23 +470,23 @@ export default function AuroraCanvas() {
       ctxA.drawImage(getRaySprite(hue), x - width / 2, y2, width, Math.max(1, y1 - y2));
     };
 
-    const updateRay = (i: number) => {
+    const updateRay = (i: number, motionStep: number) => {
       drawRay(i);
-      const oldX = props[i];
-      const life = props[i + 3] + 1;
-      props[i] = oldX + props[i + 6];
+      const x = props[i] + props[i + 6] * motionStep;
+      const life = props[i + 3] + motionStep;
+      props[i] = x;
       props[i + 3] = life;
-      if (oldX < -50 || oldX > w + 50 || life > props[i + 4]) {
+      if (x < -50 || x > w + 50 || life > props[i + 4]) {
         initRay(i);
       }
     };
 
-    const composeFrame = () => {
+    const composeFrame = (skipMainBlur = false) => {
       ctxB.clearRect(0, 0, w, h);
       ctxB.drawImage(staticLayer, 0, 0, w, h);
 
       ctxB.save();
-      if (profile.mainBlur > 0) ctxB.filter = `blur(${profile.mainBlur}px)`;
+      if (profile.mainBlur > 0 && !skipMainBlur) ctxB.filter = `blur(${profile.mainBlur}px)`;
       ctxB.globalCompositeOperation = lightMode ? "multiply" : "lighter";
       if (lightMode) ctxB.globalAlpha = LIGHT_MAIN_ALPHA;
       ctxB.drawImage(raysLayer, 0, 0, w, h);
@@ -519,22 +510,23 @@ export default function AuroraCanvas() {
         return;
       }
 
-      const calm = scrolling;
-      if (!profile.reducedMotion && ts - lastFrameTs < (calm ? frameBudget * 4 : frameBudget)) {
+      const elapsed = lastFrameTs === 0 ? frameBudget : ts - lastFrameTs;
+      if (!profile.reducedMotion && lastFrameTs !== 0 && elapsed + 1 < (scrolling ? scrollFrameBudget : frameBudget)) {
         raf = requestAnimationFrame(drawFrame);
         return;
       }
       lastFrameTs = ts;
 
-      tick += motionScale * (calm ? 4 : 1);
+      const motionStep = Math.min(elapsed / MOTION_FRAME_MS, 4);
+      tick += motionStep;
       ctxA.clearRect(0, 0, w, h);
       ctxA.globalCompositeOperation = lightMode ? "source-over" : "lighter";
       for (let i = 0; i < total; i += RAY_PROPS) {
-        updateRay(i);
+        updateRay(i, motionStep);
       }
       ctxA.globalCompositeOperation = "source-over";
       ctxA.globalAlpha = 1;
-      composeFrame();
+      composeFrame(scrolling);
 
       if (profile.reducedMotion) {
         running = false;
@@ -578,6 +570,7 @@ export default function AuroraCanvas() {
       if (document.hidden) {
         cancelAnimationFrame(raf);
         running = false;
+        lastFrameTs = 0;
         return;
       }
       runIfNeeded();
@@ -617,34 +610,24 @@ export default function AuroraCanvas() {
     };
     };
 
-    if (profile.coarsePointer && supportsWorkerCanvas()) {
-      let fallbackCleanup: (() => void) | null = null;
-      const workerCleanup = startWorkerRenderer(visible, profile, () => {
-        const fresh = visible.cloneNode(false) as HTMLCanvasElement;
-        delete fresh.dataset.auroraTransferred;
-        delete fresh.dataset.auroraFrame;
-        visible.replaceWith(fresh);
-        canvasRef.current = fresh;
-        fallbackCleanup = startMain(fresh);
-      });
-      if (workerCleanup) {
-        return () => {
-          workerCleanup();
-          fallbackCleanup?.();
-        };
-      }
-    }
+    let stopMain: (() => void) | undefined;
+    const stopWorker = !profile.reducedMotion && supportsWorkerCanvas()
+      ? startWorkerRenderer(visible, profile, () => {
+          visible.remove();
+          visible = mountCanvas();
+          stopMain = startMain(visible);
+        })
+      : null;
+    if (!stopWorker) stopMain = startMain(visible);
 
-    return startMain(visible);
+    return () => {
+      stopWorker?.();
+      stopMain?.();
+      visible.remove();
+    };
   }, [useCssFallback]);
 
   if (useCssFallback) return <CssAurora />;
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className="fixed inset-0 -z-10 h-full w-full pointer-events-none"
-      style={{ height: "100lvh" }}
-    />
-  );
+  return <div ref={hostRef} aria-hidden="true" />;
 }

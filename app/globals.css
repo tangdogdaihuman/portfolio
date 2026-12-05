@@ -251,6 +251,117 @@ body {
   }
 }
 
+.home-glass-nav,
+.home-control-surface {
+  --home-glass-edge: color-mix(in srgb, var(--theme-text) 16%, transparent);
+  --home-glass-rim: color-mix(in srgb, white 25%, transparent);
+  border: 1px solid var(--home-glass-edge);
+  background: linear-gradient(155deg,
+    color-mix(in srgb, var(--theme-surface) 96%, transparent),
+    color-mix(in srgb, var(--theme-bg) 90%, transparent));
+  box-shadow: inset 0 1px 0 var(--home-glass-rim), inset 0 -1px 0 rgb(83 186 244 / 0.09),
+    0 9px 24px -16px rgb(5 13 27 / 0.56);
+  text-shadow: none;
+}
+
+.home-glass-nav {
+  position: relative;
+  background:
+    radial-gradient(ellipse at 10% 0%, rgb(254 201 145 / 0.08), transparent 42%),
+    radial-gradient(ellipse at 95% 100%, rgb(96 196 246 / 0.13), transparent 44%),
+    linear-gradient(165deg,
+      color-mix(in srgb, var(--theme-surface) 86%, transparent),
+      color-mix(in srgb, var(--theme-bg) 76%, transparent));
+  box-shadow: inset 0 1px 1px var(--home-glass-rim), inset 0 -2px 3px rgb(99 194 249 / 0.11),
+    0 12px 30px -17px rgb(4 12 28 / 0.72);
+}
+
+.light :is(.home-glass-nav, .home-control-surface) {
+  --home-glass-rim: rgb(255 255 255 / 0.88);
+}
+
+.home-nav-segments {
+  border: 1px solid color-mix(in srgb, var(--theme-text) 10%, transparent);
+  background: color-mix(in srgb, var(--theme-bg) 28%, transparent);
+  box-shadow: inset 0 1px 2px rgb(10 14 25 / 0.12);
+}
+
+.home-nav-link {
+  color: color-mix(in srgb, var(--theme-text) 82%, var(--theme-bg));
+}
+
+.home-nav-link:is(:hover, [aria-current]) {
+  color: var(--theme-text);
+}
+
+.home-nav-selected {
+  background: linear-gradient(160deg,
+    color-mix(in srgb, var(--theme-accent) 21%, var(--theme-surface)),
+    color-mix(in srgb, var(--theme-accent) 8%, var(--theme-surface)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-accent) 30%, transparent),
+    inset 0 2px 1px -1px var(--home-glass-rim), 0 1px 3px rgb(9 16 32 / 0.12);
+}
+
+.light .home-nav-selected {
+  background: linear-gradient(160deg, #fff, color-mix(in srgb, var(--theme-accent) 10%, white));
+}
+
+.home-glass-nav .home-glass-icon {
+  min-width: 44px;
+  min-height: 44px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--theme-text) 10%, transparent), transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--theme-text) 12%, transparent);
+}
+
+.home-glass-rain {
+  display: none;
+}
+
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .home-glass-nav[data-wet-glass] {
+    backdrop-filter: var(--home-nav-filter);
+  }
+
+  .home-glass-nav[data-wet-glass]:hover .home-glass-rain {
+    display: block;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .home-glass-rain i {
+    position: absolute;
+    top: 0;
+    left: 18%;
+    width: 4px;
+    height: 8px;
+    border-radius: 60% 60% 50% 50%;
+    background: linear-gradient(155deg, rgb(142 217 255 / 0.08), rgb(218 248 255 / 0.6));
+    box-shadow: inset 0 -1px 1px rgb(247 252 255 / 0.8), 0 1px 2px rgb(14 48 70 / 0.4);
+    opacity: 0;
+    animation: home-nav-drop 1.75s cubic-bezier(0.42, 0, 0.52, 1) 0.12s 1 both;
+  }
+
+  .home-glass-rain i:nth-child(2) {
+    left: 76%;
+    animation-delay: 0.43s;
+  }
+
+  .home-glass-rain i:nth-child(3) {
+    left: 86%;
+    animation-delay: 0.81s;
+  }
+}
+
+@keyframes home-nav-drop {
+  0% { opacity: 0; transform: translate3d(-4px, -19px, 0) scale(0.28, 2.4); }
+  13% { opacity: 0.72; transform: translate3d(0, -2px, 0) scale(0.55, 1.3); }
+  24% { opacity: 0.87; transform: translate3d(1px, -3px, 0) scale(1.15, 0.55); }
+  43% { opacity: 0.8; transform: translate3d(2px, 1px, 0) scale(0.9, 0.8); }
+  73% { opacity: 0.76; transform: translate3d(3px, 44px, 0) scale(0.78, 1.4); }
+  100% { opacity: 0; transform: translate3d(4px, 70px, 0) scale(0.6, 1.6); }
+}
+
 .meta-label {
   font-family: var(--font-mono), ui-monospace, monospace;
   font-size: 0.625rem;
