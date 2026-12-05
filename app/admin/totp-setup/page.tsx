@@ -35,7 +35,7 @@ export default async function TotpSetupPage() {
         </div>
 
         <p className="text-xs text-text-muted mt-4 text-center">
-          每次刷新页面会生成新密钥，之前的会失效
+          每次刷新都会生成新的候选密钥。服务器会继续使用当前配置的密钥，直到新配置生效。
         </p>
       </div>
     </div>

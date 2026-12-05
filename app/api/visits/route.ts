@@ -11,14 +11,20 @@ import { fail, ok } from "@/lib/api-response";
 import type { VisitStats } from "@/lib/types";
 
 const BOT_PATTERN = /bot|crawl|spider|slurp|headless|preview|lighthouse|pingdom/i;
+const WORK_PATH_PATTERN = /^\/work\/([^/?#\\]+)$/;
 
 const trackSchema = z.object({
   path: z.string().min(1).max(200),
   referrer: z.string().max(500).default(""),
 });
 
-function clientIp(req: NextRequest): string {
-  return getClientIp(req);
+function referrerOrigin(value: string): string {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.origin : "";
+  } catch {
+    return "";
+  }
 }
 
 function hashIp(ip: string): string {
@@ -31,14 +37,14 @@ export async function POST(req: NextRequest) {
     const blockedOrigin = requireSameOrigin(req);
     if (blockedOrigin) return blockedOrigin;
 
+    if (await verifyAuthRequest(req)) {
+      return ok({ tracked: false, reason: "admin" });
+    }
+
     const limited = await rateLimit(req, "visits.track", 30, 60_000);
     if (limited) return limited;
     const flood = await rateLimit(req, "visits.track:global", 300, 60_000, "global");
     if (flood) return flood;
-
-    if (await verifyAuthRequest(req)) {
-      return ok({ tracked: false, reason: "admin" });
-    }
 
     let body: unknown;
     try {
@@ -52,7 +58,7 @@ export async function POST(req: NextRequest) {
     }
 
     const { path, referrer } = parsed.data;
-    if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/api") || path.startsWith("/admin")) {
+    if (path !== "/" && !WORK_PATH_PATTERN.test(path)) {
       return fail("BAD_REQUEST", "Invalid path", 400);
     }
 
@@ -63,7 +69,7 @@ export async function POST(req: NextRequest) {
 
     await db.execute({
       sql: "INSERT INTO visits (id, path, referrer, user_agent, ip_hash) VALUES (?, ?, ?, ?, ?)",
-      args: [createId(), path, referrer.slice(0, 500), userAgent, hashIp(clientIp(req))],
+      args: [createId(), path, referrerOrigin(referrer), userAgent, hashIp(getClientIp(req))],
     });
 
     return ok({ tracked: true }, 201);
@@ -82,39 +88,19 @@ export async function GET(req: NextRequest) {
     const unauth = await requireAuth(req);
     if (unauth) return unauth;
 
-    const adminIpHash = hashIp(clientIp(req));
-
-    const [totalRes, uniqueRes, todayRes, weekRes, dailyRes, topRes, recentRes] = await Promise.all([
-      db.execute({ sql: "SELECT COUNT(*) AS c FROM visits WHERE ip_hash <> ?", args: [adminIpHash] }),
-      db.execute({ sql: "SELECT COUNT(DISTINCT ip_hash) AS c FROM visits WHERE ip_hash <> ?", args: [adminIpHash] }),
-      db.execute({
-        sql: `SELECT COUNT(*) AS c, COUNT(DISTINCT ip_hash) AS u FROM visits
-              WHERE ip_hash <> ?
-                AND created_at >= datetime('now', '+8 hours', 'start of day', '-8 hours')
-                AND created_at < datetime('now', '+8 hours', 'start of day', '+1 day', '-8 hours')`,
-        args: [adminIpHash],
-      }),
-      db.execute({
-        sql: "SELECT COUNT(*) AS c FROM visits WHERE ip_hash <> ? AND created_at >= datetime('now', '-7 days')",
-        args: [adminIpHash],
-      }),
-      db.execute({
-        sql: `SELECT date(created_at, '+8 hours') AS d, COUNT(*) AS c, COUNT(DISTINCT ip_hash) AS u
-              FROM visits WHERE ip_hash <> ? AND created_at >= datetime('now', '-14 days')
-              GROUP BY d ORDER BY d ASC`,
-        args: [adminIpHash],
-      }),
-      db.execute({
-        sql: `SELECT path, COUNT(*) AS c FROM visits
-              WHERE ip_hash <> ? GROUP BY path ORDER BY c DESC, path ASC LIMIT 8`,
-        args: [adminIpHash],
-      }),
-      db.execute({
-        sql: `SELECT id, path, referrer, user_agent, created_at FROM visits
-              WHERE ip_hash <> ? ORDER BY created_at DESC, rowid DESC LIMIT 30`,
-        args: [adminIpHash],
-      }),
-    ]);
+    const [totalRes, todayRes, weekRes, dailyRes, topRes, recentRes] = await db.batch([
+      "SELECT COUNT(*) AS c, COUNT(DISTINCT ip_hash) AS u FROM visits",
+      `SELECT COUNT(*) AS c, COUNT(DISTINCT ip_hash) AS u FROM visits
+       WHERE created_at >= datetime('now', '+8 hours', 'start of day', '-8 hours')
+         AND created_at < datetime('now', '+8 hours', 'start of day', '+1 day', '-8 hours')`,
+      "SELECT COUNT(*) AS c FROM visits WHERE created_at >= datetime('now', '-7 days')",
+      `SELECT date(created_at, '+8 hours') AS d, COUNT(*) AS c, COUNT(DISTINCT ip_hash) AS u
+       FROM visits WHERE created_at >= datetime('now', '+8 hours', 'start of day', '-13 days', '-8 hours')
+       GROUP BY d ORDER BY d ASC`,
+      "SELECT path, COUNT(*) AS c FROM visits GROUP BY path ORDER BY c DESC, path ASC LIMIT 8",
+      `SELECT id, path, referrer, user_agent, created_at FROM visits
+       ORDER BY created_at DESC, rowid DESC LIMIT 30`,
+    ], "read");
 
     const topRows = topRes.rows.map((row) => ({
       path: row.path as string,
@@ -123,14 +109,14 @@ export async function GET(req: NextRequest) {
     const recentRows = recentRes.rows.map((row) => ({
       id: row.id as string,
       path: row.path as string,
-      referrer: row.referrer as string,
+      referrer: referrerOrigin(row.referrer as string),
       userAgent: row.user_agent as string,
       createdAt: row.created_at as string,
     }));
 
     const workIds = [...new Set(
       [...topRows.map((row) => row.path), ...recentRows.map((row) => row.path)]
-        .map((path) => /^\/work\/([^/?#]+)$/.exec(path)?.[1])
+        .map((path) => WORK_PATH_PATTERN.exec(path)?.[1])
         .filter((id): id is string => !!id)
     )];
     const titles = new Map<string, string>();
@@ -146,13 +132,13 @@ export async function GET(req: NextRequest) {
     }
 
     const resolveTitle = (path: string): string => {
-      const workId = /^\/work\/([^/?#]+)$/.exec(path)?.[1];
+      const workId = WORK_PATH_PATTERN.exec(path)?.[1];
       return (workId && titles.get(workId)) || (path === "/" ? "首页" : path);
     };
 
     const stats: VisitStats = {
       totalVisits: Number(totalRes.rows[0]?.c) || 0,
-      uniqueVisitors: Number(uniqueRes.rows[0]?.c) || 0,
+      uniqueVisitors: Number(totalRes.rows[0]?.u) || 0,
       todayVisits: Number(todayRes.rows[0]?.c) || 0,
       todayVisitors: Number(todayRes.rows[0]?.u) || 0,
       weekVisits: Number(weekRes.rows[0]?.c) || 0,

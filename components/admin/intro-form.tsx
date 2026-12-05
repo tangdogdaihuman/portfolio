@@ -18,7 +18,7 @@ export default function IntroForm({
   label?: string;
 }) {
   return (
-    <div className="glass space-y-4 rounded-[28px] p-5 md:p-7">
+    <fieldset disabled={loading} aria-busy={loading} className="glass min-w-0 space-y-4 rounded-[28px] p-5 md:p-7">
       <div>
         <label htmlFor="intro-tagline" className="block text-sm text-text-muted mb-2">
           Hero 副标题（显示在姓名下方）
@@ -42,12 +42,13 @@ export default function IntroForm({
         className="glass-chip w-full rounded-2xl px-4 py-3 text-sm text-text transition-colors focus:border-accent/50 focus:outline-none resize-y"
       />
       <button
+        type="button"
         onClick={onSave}
         disabled={loading}
         className="mt-4 min-h-11 rounded-full bg-accent px-8 py-2.5 text-sm font-medium text-on-accent shadow-[0_14px_36px_-10px_color-mix(in_srgb,var(--color-accent)_55%,transparent)] transition-[transform,box-shadow] duration-300 hover:scale-[1.02] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50"
       >
         {loading ? "保存中..." : "保存"}
       </button>
-    </div>
+    </fieldset>
   );
 }

@@ -1,5 +1,5 @@
 import { createId } from "@paralleldrive/cuid2";
-import type { InArgs } from "@libsql/client";
+import type { Client, InArgs } from "@libsql/client";
 import db from "@/lib/db";
 import { mediaUrlToKey } from "@/lib/media-url";
 import { deleteFromR2 } from "@/lib/r2";
@@ -15,8 +15,6 @@ type R2DeleteJob = {
   urls: string[];
 };
 
-const URL_CHUNK_SIZE = 100;
-
 function backoffSeconds(attempts: number) {
   return Math.min(300, 2 ** Math.max(1, attempts));
 }
@@ -25,92 +23,34 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "unknown";
 }
 
-function originOf(raw: string | undefined | null): string | null {
-  const value = (raw ?? "").trim();
-  if (!value) return null;
-  try {
-    return new URL(value).origin;
-  } catch {
-    return null;
-  }
-}
-
-function ownOrigins(): string[] {
-  const configured = [
-    process.env.R2_PUBLIC_URL,
-    ...(process.env.R2_ALT_PUBLIC_URLS ?? "").split(","),
-  ];
-  const account = process.env.R2_ACCOUNT_ID;
-  if (account) {
-    configured.push(`https://${account}.r2.cloudflarestorage.com`);
-    configured.push(`https://${account}.r2.dev`);
-  }
-  const origins = new Set<string>();
-  for (const candidate of configured) {
-    const origin = originOf(candidate);
-    if (origin) origins.add(origin);
-  }
-  return [...origins];
-}
-
-function chunked(items: string[], size: number): string[][] {
-  const chunks: string[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
-}
-
-function referenceLookup(table: string, placeholders: string): string {
-  return `SELECT image_url AS url FROM ${table} WHERE image_url IN (${placeholders})
-          UNION ALL
-          SELECT thumb_url AS url FROM ${table} WHERE thumb_url IN (${placeholders})`;
-}
-
-async function findReferencedUrls(urls: string[]): Promise<Set<string>> {
-  const referenced = new Set<string>();
-  const unique = [...new Set(urls.filter(Boolean))];
-  if (unique.length === 0) return referenced;
-
-  const origins = ownOrigins();
-  const keysByUrl = new Map<string, string | null>();
-  const candidateToUrl = new Map<string, string>();
-  for (const url of unique) {
-    const key = mediaUrlToKey(url);
-    keysByUrl.set(url, key);
-    if (!candidateToUrl.has(url)) candidateToUrl.set(url, url);
-    if (!key) continue;
-    for (const origin of origins) {
-      const variant = `${origin}/${key}`;
-      if (!candidateToUrl.has(variant)) candidateToUrl.set(variant, url);
-    }
-  }
-
+async function findReferencedR2Keys(keys: Set<string>, executor: Pick<Client, "execute">): Promise<Set<string>> {
   const referencedKeys = new Set<string>();
-  for (const chunk of chunked([...candidateToUrl.keys()], URL_CHUNK_SIZE)) {
-    const placeholders = chunk.map(() => "?").join(", ");
-    const args = [...chunk, ...chunk];
-    const [worksRes, imagesRes] = await Promise.all([
-      db.execute({ sql: referenceLookup("works", placeholders), args }),
-      db.execute({ sql: referenceLookup("work_images", placeholders), args }),
-    ]);
-
-    for (const result of [worksRes, imagesRes]) {
-      for (const row of result.rows) {
-        const value = row.url;
-        if (typeof value !== "string" || !value) continue;
-        const source = candidateToUrl.get(value);
-        if (source) referenced.add(source);
-        const key = mediaUrlToKey(value);
-        if (key) referencedKeys.add(key);
-      }
-    }
+  if (keys.size === 0) return referencedKeys;
+  const fileNames = [...new Set([...keys].map((key) => key.slice(key.lastIndexOf("/") + 1)))];
+  const canFilter = fileNames.every((name) => /^[A-Za-z0-9._-]+$/.test(name));
+  const candidateFilter = canFilter
+    ? `WHERE instr(media.url, char(9)) > 0
+          OR instr(media.url, char(10)) > 0
+          OR instr(media.url, char(13)) > 0
+          OR EXISTS (SELECT 1 FROM json_each(?) WHERE instr(media.url, value) > 0)`
+    : "";
+  const result = await executor.execute({
+    sql: `SELECT media.url FROM (
+            SELECT image_url AS url FROM works
+            UNION ALL SELECT thumb_url FROM works
+            UNION ALL SELECT image_url FROM work_images
+            UNION ALL SELECT thumb_url FROM work_images
+          ) AS media
+          ${candidateFilter}`,
+    args: canFilter ? [JSON.stringify(fileNames)] : [],
+  });
+  for (const { url } of result.rows) {
+    if (typeof url !== "string") continue;
+    const key = mediaUrlToKey(url);
+    if (key && keys.has(key)) referencedKeys.add(key);
+    if (referencedKeys.size === keys.size) break;
   }
-
-  for (const [url, key] of keysByUrl) {
-    if (key && referencedKeys.has(key)) referenced.add(url);
-  }
-  return referenced;
+  return referencedKeys;
 }
 
 function parseJob(row: Record<string, unknown>): R2DeleteJob {
@@ -146,9 +86,9 @@ export async function enqueueR2DeleteInTransaction(executor: R2DeleteJobExecutor
   return unique.length;
 }
 
-export async function processR2DeleteJobs(limit = 5) {
+export async function processR2DeleteJobs(limit = 5, executor: Pick<Client, "execute"> = db) {
   const summary = { processed: 0, succeeded: 0, failed: 0 };
-  const due = await db.execute({
+  const due = await executor.execute({
     sql: `SELECT id
           FROM r2_delete_jobs
           WHERE next_run_at <= datetime('now')
@@ -159,7 +99,7 @@ export async function processR2DeleteJobs(limit = 5) {
   if (due.rows.length === 0) return summary;
 
   for (const dueRow of due.rows) {
-    const claimed = await db.execute({
+    const claimed = await executor.execute({
       sql: `UPDATE r2_delete_jobs
             SET next_run_at = datetime('now', '+120 seconds')
             WHERE id = ? AND next_run_at <= datetime('now')
@@ -170,14 +110,16 @@ export async function processR2DeleteJobs(limit = 5) {
     const job = parseJob(claimed.rows[0]);
     summary.processed += 1;
     const { id, attempts, urls } = job;
-    let referenced: Set<string>;
+    const keysByUrl = new Map(urls.map((url) => [url, mediaUrlToKey(url)]));
+    const keys = new Set([...keysByUrl.values()].filter((key): key is string => key !== null));
+    let referencedKeys: Set<string>;
     try {
-      referenced = await findReferencedUrls(urls);
+      referencedKeys = await findReferencedR2Keys(keys, executor);
     } catch (error) {
       summary.failed += 1;
       const nextAttempts = attempts + 1;
       const errMsg = errorMessage(error);
-      await db.execute({
+      await executor.execute({
         sql: `UPDATE r2_delete_jobs
               SET attempts = ?, last_error = ?, next_run_at = datetime('now', ?)
               WHERE id = ?`,
@@ -190,7 +132,10 @@ export async function processR2DeleteJobs(limit = 5) {
       });
       continue;
     }
-    const deletable = urls.filter((url) => !referenced.has(url));
+    const deletable = urls.filter((url) => {
+      const key = keysByUrl.get(url);
+      return !key || !referencedKeys.has(key);
+    });
 
     try {
       const skipped = urls.length - deletable.length;
@@ -200,7 +145,7 @@ export async function processR2DeleteJobs(limit = 5) {
       if (deletable.length > 0) {
         await deleteFromR2(deletable);
       }
-      await db.execute({ sql: "DELETE FROM r2_delete_jobs WHERE id = ?", args: [id] });
+      await executor.execute({ sql: "DELETE FROM r2_delete_jobs WHERE id = ?", args: [id] });
       summary.succeeded += 1;
       reportMetric({ scope: "r2.delete.succeeded", value: deletable.length, meta: { jobId: id, attempts } });
     } catch (error) {
@@ -208,7 +153,7 @@ export async function processR2DeleteJobs(limit = 5) {
       const nextAttempts = attempts + 1;
       const waitSeconds = backoffSeconds(nextAttempts);
       const errMsg = errorMessage(error);
-      await db.execute({
+      await executor.execute({
         sql: `UPDATE r2_delete_jobs
               SET attempts = ?, last_error = ?, next_run_at = datetime('now', ?)
               WHERE id = ?`,

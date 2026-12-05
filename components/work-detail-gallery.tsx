@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { animate, LazyMotion, m, useMotionValue, type PanInfo } from "framer-motion";
+import { animate, LazyMotion, m, useMotionValue, useReducedMotion, type PanInfo } from "framer-motion";
 import { loadMotionFeatures } from "@/components/motion-features";
 
 interface GalleryImage {
@@ -40,11 +40,15 @@ export default function WorkDetailGallery({
   } | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const triggerRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const lastOpenIndexRef = useRef<number | null>(null);
+  const openerIndexRef = useRef<number | null>(null);
+  const navigationRef = useRef<symbol | null>(null);
   const viewerFrameRef = useRef<HTMLDivElement>(null);
   const trackX = useMotionValue(0);
+  const reduceMotion = useReducedMotion();
 
+  const isOpen = openIndex !== null;
   const activeImage = openIndex !== null ? images[openIndex] : null;
+  const activeIsVideo = activeImage?.media_type === "video";
   const prevImage = openIndex !== null && openIndex > 0 ? images[openIndex - 1] : null;
   const nextImage = openIndex !== null && openIndex < images.length - 1 ? images[openIndex + 1] : null;
   const slideItems = [
@@ -83,30 +87,24 @@ export default function WorkDetailGallery({
     b: { clientX: number; clientY: number }
   ) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
 
-  const goNext = useCallback(async () => {
-    if (viewerWidth > 0 && nextImage) {
-      await animate(trackX, trackBaseX - viewerWidth, SWIPE_SPRING);
-    }
-    setOpenIndex((index) => {
-      if (index === null || index >= images.length - 1) return index;
-      return index + 1;
-    });
-    resetView();
-  }, [images.length, nextImage, resetView, trackBaseX, trackX, viewerWidth]);
+  const navigate = useCallback(async (direction: -1 | 1) => {
+    if (openIndex === null || navigationRef.current) return;
+    const targetIndex = openIndex + direction;
+    if (targetIndex < 0 || targetIndex >= images.length) return;
 
-  const goPrev = useCallback(async () => {
-    if (viewerWidth > 0 && prevImage) {
-      await animate(trackX, trackBaseX + viewerWidth, SWIPE_SPRING);
+    const navigation = Symbol();
+    navigationRef.current = navigation;
+    if (viewerWidth > 0 && !reduceMotion) {
+      await animate(trackX, trackBaseX - direction * viewerWidth, SWIPE_SPRING);
     }
-    setOpenIndex((index) => {
-      if (index === null || index <= 0) return index;
-      return index - 1;
-    });
+    if (navigationRef.current !== navigation) return;
+    navigationRef.current = null;
+    setOpenIndex(targetIndex);
     resetView();
-  }, [prevImage, resetView, trackBaseX, trackX, viewerWidth]);
+  }, [images.length, openIndex, reduceMotion, resetView, trackBaseX, trackX, viewerWidth]);
 
   const handleSwipeByDrag = useCallback(async (info: PanInfo) => {
-    if (zoom > 1 || viewerWidth === 0) return;
+    if (zoom > 1 || viewerWidth === 0 || navigationRef.current) return;
     const offsetX = info.offset.x;
     const velocityX = info.velocity.x;
     const hitOffset = Math.abs(offsetX) >= SWIPE_OFFSET_THRESHOLD;
@@ -117,22 +115,22 @@ export default function WorkDetailGallery({
     }
 
     if ((offsetX < 0 || velocityX < -SWIPE_VELOCITY_THRESHOLD) && nextImage) {
-      await animate(trackX, trackBaseX - viewerWidth, SWIPE_SPRING);
-      goNext();
+      await navigate(1);
       return;
     }
 
     if ((offsetX > 0 || velocityX > SWIPE_VELOCITY_THRESHOLD) && prevImage) {
-      await animate(trackX, trackBaseX + viewerWidth, SWIPE_SPRING);
-      goPrev();
+      await navigate(-1);
       return;
     }
 
     await animate(trackX, trackBaseX, SWIPE_SPRING);
-  }, [goNext, goPrev, nextImage, prevImage, trackBaseX, trackX, viewerWidth, zoom]);
+  }, [navigate, nextImage, prevImage, trackBaseX, trackX, viewerWidth, zoom]);
 
   const closeViewer = useCallback(() => {
-    const restoreIndex = lastOpenIndexRef.current;
+    const restoreIndex = openerIndexRef.current;
+    navigationRef.current = null;
+    trackX.stop();
     setOpenIndex(null);
     resetView();
     if (restoreIndex !== null) {
@@ -140,22 +138,22 @@ export default function WorkDetailGallery({
         triggerRefs.current[restoreIndex]?.focus();
       });
     }
-  }, [resetView]);
+  }, [resetView, trackX]);
 
   const openViewer = useCallback((index: number) => {
-    lastOpenIndexRef.current = index;
+    openerIndexRef.current = index;
     setOpenIndex(index);
     resetView();
   }, [resetView]);
 
   useEffect(() => {
     if (openIndex === null) return;
-    lastOpenIndexRef.current = openIndex;
-
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeViewer();
-      if (event.key === "ArrowRight" && openIndex < images.length - 1) goNext();
-      if (event.key === "ArrowLeft" && openIndex > 0) goPrev();
+      if (!(event.target instanceof HTMLVideoElement)) {
+        if (event.key === "ArrowRight") void navigate(1);
+        if (event.key === "ArrowLeft") void navigate(-1);
+      }
       if (event.key === "Tab") {
         const dialog = closeButtonRef.current?.closest('[role="dialog"]');
         if (!dialog) return;
@@ -183,9 +181,8 @@ export default function WorkDetailGallery({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openIndex, images.length, closeViewer, goNext, goPrev]);
+  }, [openIndex, closeViewer, navigate]);
 
-  const isOpen = openIndex !== null;
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -199,16 +196,7 @@ export default function WorkDetailGallery({
 
   useEffect(() => {
     const viewer = viewerFrameRef.current;
-    if (!viewer || openIndex === null) return;
-    for (const video of viewer.querySelectorAll("video")) {
-      const slide = video.closest("[data-gallery-slide]");
-      if (Number(slide?.getAttribute("data-gallery-slide")) !== openIndex) video.pause();
-    }
-  }, [openIndex]);
-
-  useEffect(() => {
-    const viewer = viewerFrameRef.current;
-    if (!viewer || openIndex === null) return;
+    if (!viewer || !isOpen) return;
 
     const updateWidth = () => {
       setViewerWidth(viewer.getBoundingClientRect().width);
@@ -221,7 +209,7 @@ export default function WorkDetailGallery({
     return () => {
       resizeObserver.disconnect();
     };
-  }, [openIndex]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (openIndex === null) return;
@@ -313,35 +301,41 @@ export default function WorkDetailGallery({
             <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
           </button>
 
-          {openIndex !== null && openIndex > 0 && (
+          {images.length > 1 && (
             <button
+              type="button"
               onClick={(event) => {
                 event.stopPropagation();
-                goPrev();
+                void navigate(-1);
               }}
-              className="glass-strong absolute left-4 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors duration-300 hover:text-accent-strong md:inline-flex"
+              className="glass-strong absolute left-2 top-1/2 z-20 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors duration-300 hover:text-accent-strong aria-disabled:opacity-40 md:left-4"
               aria-label="上一张"
+              aria-disabled={!prevImage}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1"><polyline points="15 18 9 12 15 6" /></svg>
             </button>
           )}
 
-          {openIndex !== null && openIndex < images.length - 1 && (
+          {images.length > 1 && (
             <button
+              type="button"
               onClick={(event) => {
                 event.stopPropagation();
-                goNext();
+                void navigate(1);
               }}
-              className="glass-strong absolute right-4 top-1/2 z-20 hidden h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors duration-300 hover:text-accent-strong md:inline-flex"
+              className="glass-strong absolute right-2 top-1/2 z-20 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors duration-300 hover:text-accent-strong aria-disabled:opacity-40 md:right-4"
               aria-label="下一张"
+              aria-disabled={!nextImage}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1"><polyline points="9 18 15 12 9 6" /></svg>
             </button>
           )}
 
-          <div className="glass-chip meta-label absolute left-5 top-6 z-20 rounded-full px-4 py-2.5">
-            双指缩放/平移 · 单指滑动切图
-          </div>
+          {!activeIsVideo && (
+            <div className="glass-chip meta-label absolute left-5 top-6 z-20 rounded-full px-4 py-2.5">
+              双指缩放/平移 · 单指滑动切图
+            </div>
+          )}
 
           <div
             ref={viewerFrameRef}
@@ -369,16 +363,19 @@ export default function WorkDetailGallery({
                   <div
                     key={image.id || index}
                     data-gallery-slide={index}
+                    aria-hidden={!isActive}
                     className="flex h-full w-[97vw] shrink-0 items-center justify-center"
                   >
                     {image.media_type === "video" ? (
-                      <video
-                        src={image.image_url}
-                        poster={image.thumb_url}
-                        controls
-                        playsInline
-                        className="max-w-[97vw] max-h-[97vh] object-contain select-none"
-                      />
+                      isActive && (
+                        <video
+                          src={image.image_url}
+                          poster={image.thumb_url !== image.image_url ? image.thumb_url : undefined}
+                          controls
+                          playsInline
+                          className="max-w-[97vw] max-h-[97vh] object-contain select-none"
+                        />
+                      )
                     ) : (
                       <Image
                         src={image.image_url}
@@ -502,6 +499,7 @@ export default function WorkDetailGallery({
             </m.div>
           </div>
 
+          {!activeIsVideo && (
           <div className="glass-strong absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full p-1.5">
             <button
               type="button"
@@ -536,6 +534,7 @@ export default function WorkDetailGallery({
               +
             </button>
           </div>
+          )}
 
           {openIndex !== null && images.length > 1 && (
             <div className="meta-label absolute bottom-7 left-1/2 -translate-x-1/2">

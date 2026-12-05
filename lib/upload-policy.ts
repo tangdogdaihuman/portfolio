@@ -5,9 +5,16 @@ export const UPLOAD_LIMIT_HINT = "图片 ≤ 50MB，视频 ≤ 500MB";
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
 const VIDEO_URL_PATTERN = /\.(mp4|webm|mov|avi|mkv)(\?.*)?$/i;
+const ORIGINAL_OBJECT_PATTERN = /^originals\/([a-z0-9]+)\.(jpg|jpeg|png|webp|avif|mp4|webm|mov|avi|mkv)$/i;
 
 export function isVideoUrl(url: string): boolean {
   return VIDEO_URL_PATTERN.test(url);
+}
+
+export function getUploadThumbnailKey(originalKey: string): string | null {
+  const match = ORIGINAL_OBJECT_PATTERN.exec(originalKey);
+  if (!match) return null;
+  return isVideoUrl(originalKey) ? originalKey : `thumbnails/${match[1]}.webp`;
 }
 
 export function getUploadLimitForType(contentType: string): number | null {

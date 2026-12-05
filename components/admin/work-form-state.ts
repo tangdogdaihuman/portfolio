@@ -153,6 +153,7 @@ export interface EditWorkFormState {
   coverIndex: number;
   previewIndex: number;
   loading: boolean;
+  loadError: boolean;
   saving: boolean;
   saveStep: string;
   baseUpdatedAt: string;
@@ -172,6 +173,7 @@ export function createEditWorkFormState(): EditWorkFormState {
     coverIndex: 0,
     previewIndex: 0,
     loading: true,
+    loadError: false,
     saving: false,
     saveStep: "",
     baseUpdatedAt: "",

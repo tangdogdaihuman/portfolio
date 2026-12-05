@@ -1,6 +1,41 @@
 import { expect, test } from "@playwright/test";
 import { ADMIN_SECRET, newAdminApi, toAdminBaseURL } from "./admin-api";
 
+test("另一个会话保存栏目后，本地旧草稿不会覆盖它", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const title = `栏目冲突 ${Date.now()}`;
+  let id = "";
+  try {
+    const created = await api.post("/api/detail-sections", { data: { title, content: "初始正文" } });
+    expect(created.status(), await created.text()).toBe(201);
+    id = (await created.json()).id as string;
+    const adminUrl = toAdminBaseURL(baseURL!);
+    const login = await page.request.post(`${adminUrl}/api/auth/login`, {
+      headers: { origin: adminUrl },
+      data: { key: ADMIN_SECRET },
+    });
+    expect(login.ok(), await login.text()).toBeTruthy();
+    await page.goto(`${adminUrl}/admin`);
+    await page.getByRole("tab", { name: "详细介绍" }).click();
+    const editor = page.getByRole("textbox", { name: `${title} 内容` });
+    await editor.fill("本地草稿");
+
+    const updated = await api.put(`/api/detail-sections/${id}`, { data: { content: "另一会话的新正文" } });
+    expect(updated.ok(), await updated.text()).toBeTruthy();
+    const [attempt] = await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith(`/api/detail-sections/${id}`)),
+      page.getByRole("button", { name: "保存全部" }).click(),
+    ]);
+    expect(attempt.status(), await attempt.text()).toBe(409);
+    await expect(editor).toHaveText("本地草稿");
+    const sections = await (await api.get("/api/detail-sections")).json();
+    expect(sections.find((section: { id: string }) => section.id === id).content).toBe("另一会话的新正文");
+  } finally {
+    if (id) await api.delete(`/api/detail-sections/${id}`);
+    await api.dispose();
+  }
+});
+
 test("详细介绍排序持久化并保留正在编辑的内容", async ({ page, baseURL }) => {
   if (!baseURL) throw new Error("baseURL is required");
   const api = await newAdminApi(baseURL);

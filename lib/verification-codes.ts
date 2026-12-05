@@ -18,9 +18,9 @@ export async function verifyCode(ip: string, input: string): Promise<boolean> {
   const now = Date.now();
   const res = await db.execute({
     sql: `UPDATE verification_codes SET attempts = attempts + 1
-          WHERE ip = ? AND expires_at > ?
-          RETURNING code, attempts`,
-    args: [ip, now],
+          WHERE ip = ? AND expires_at > ? AND attempts < ?
+          RETURNING code, expires_at`,
+    args: [ip, now, MAX_ATTEMPTS],
   });
   const row = res.rows[0];
   if (!row) {
@@ -31,17 +31,12 @@ export async function verifyCode(ip: string, input: string): Promise<boolean> {
     return false;
   }
 
-  if (Number(row.attempts) > MAX_ATTEMPTS) {
-    await db.execute({ sql: "DELETE FROM verification_codes WHERE ip = ?", args: [ip] });
-    return false;
-  }
-
   const a = Buffer.from(String(row.code));
   const b = Buffer.from(input);
   if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
     const consumed = await db.execute({
-      sql: "DELETE FROM verification_codes WHERE ip = ? AND code = ? AND expires_at > ?",
-      args: [ip, String(row.code), now],
+      sql: "DELETE FROM verification_codes WHERE ip = ? AND code = ? AND expires_at = ? AND expires_at > ?",
+      args: [ip, String(row.code), row.expires_at, Date.now()],
     });
     return consumed.rowsAffected > 0;
   }

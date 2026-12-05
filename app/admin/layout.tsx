@@ -7,8 +7,8 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen bg-surface">
-      <div className="border-b border-border px-6 py-4 flex items-center justify-between">
+    <div className="group/admin min-h-screen bg-surface">
+      <header className="flex items-center justify-between border-b border-border px-6 py-4 group-has-[[data-admin-console]]/admin:hidden">
         <span className="font-display text-xl text-text">管理后台</span>
         <Link
           href="/"
@@ -16,7 +16,7 @@ export default function AdminLayout({
         >
           回前台
         </Link>
-      </div>
+      </header>
       {children}
       <VersionBadge />
     </div>

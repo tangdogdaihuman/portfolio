@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, LazyMotion, m } from "framer-motion";
@@ -24,6 +24,7 @@ const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
 type MainTab = typeof MAIN_TABS[number];
 type AdminTab = MainTab | "edit";
+type LoadStatus = "loading" | "ready" | "error";
 
 function isMainTab(value: string | null): value is MainTab {
   return value !== null && MAIN_TABS.includes(value as MainTab);
@@ -44,29 +45,41 @@ function getTabLabel(tab: MainTab) {
 
 export default function AdminPageClient() {
   const [tab, setTab] = useState<AdminTab>("works");
+  const [focusedTab, setFocusedTab] = useState<MainTab>("works");
+  const [detailVisited, setDetailVisited] = useState(false);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const queryTab = new URLSearchParams(window.location.search).get("tab");
-      if (isMainTab(queryTab)) setTab(queryTab);
+      if (isMainTab(queryTab)) {
+        setTab(queryTab);
+        setFocusedTab(queryTab);
+        if (queryTab === "detail") setDetailVisited(true);
+      }
     });
     return () => cancelAnimationFrame(frame);
   }, []);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formState, setFormState] = useState(createEmptyWorkFormState);
   const [works, setWorks] = useState<Work[]>([]);
+  const [worksStatus, setWorksStatus] = useState<LoadStatus>("loading");
   const [intro, setIntro] = useState("");
   const [tagline, setTagline] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [introStatus, setIntroStatus] = useState<LoadStatus>("loading");
+  const [savingIntro, setSavingIntro] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Work | null>(null);
-  const [reordering, setReordering] = useState(false);
+  const [pendingTab, setPendingTab] = useState<MainTab | null>(null);
+  const [workBusy, setWorkBusy] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [addUploading, setAddUploading] = useState(false);
-  const [editUploading, setEditUploading] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editDirty, setEditDirty] = useState(false);
   const router = useRouter();
   const messageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reorderingRef = useRef(false);
-  const addSubmittedRef = useRef(false);
+  const workBusyRef = useRef(false);
+  const worksRequestRef = useRef(0);
+  const introRequestRef = useRef(0);
+  const editPanelRef = useRef<HTMLDivElement>(null);
 
   const showMsg = useCallback((text: string, ok: boolean) => {
     if (messageTimerRef.current) {
@@ -148,30 +161,49 @@ export default function AdminPageClient() {
     void Promise.resolve().then(maybeRunMaintenance);
   }, [maybeRunMaintenance, tab]);
 
-  const refresh = useCallback(async () => {
+  const refreshWorks = useCallback(async () => {
+    const request = ++worksRequestRef.current;
+    setWorksStatus("loading");
     try {
-      const [worksResponse, introResponse] = await Promise.all([
-        fetch("/api/works"),
-        fetch("/api/intro"),
-      ]);
-
-      if (worksResponse.ok) {
-        setWorks(await worksResponse.json() as Work[]);
+      const response = await fetch("/api/works", { cache: "no-store" });
+      if (!response.ok) throw new Error("Could not load works");
+      const data = await response.json() as Work[];
+      if (!Array.isArray(data)) throw new Error("Invalid work list");
+      if (request === worksRequestRef.current) {
+        setWorks(data);
+        setWorksStatus("ready");
       }
-
-      if (introResponse.ok) {
-        const data = await introResponse.json() as { content?: string; tagline?: string };
-        setIntro(data.content || "");
-        setTagline(data.tagline || "");
-      }
+      return true;
     } catch {
-      showMsg("刷新数据失败，请检查网络后重试", false);
+      if (request === worksRequestRef.current) setWorksStatus("error");
+      return false;
     }
-  }, [showMsg]);
+  }, []);
+
+  const loadIntro = useCallback(async () => {
+    const request = ++introRequestRef.current;
+    setIntroStatus("loading");
+    try {
+      const response = await fetch("/api/intro", { cache: "no-store" });
+      if (!response.ok) throw new Error("Could not load intro");
+      const data = await response.json() as { content: string; tagline: string };
+      if (request !== introRequestRef.current) return;
+      setIntro(data.content);
+      setTagline(data.tagline);
+      setIntroStatus("ready");
+    } catch {
+      if (request === introRequestRef.current) setIntroStatus("error");
+    }
+  }, []);
 
   useEffect(() => {
-    void Promise.resolve().then(refresh);
-  }, [refresh]);
+    void Promise.resolve().then(refreshWorks);
+    void Promise.resolve().then(loadIntro);
+  }, [refreshWorks, loadIntro]);
+
+  useEffect(() => {
+    if (tab === "edit") editPanelRef.current?.focus();
+  }, [tab]);
 
   useEffect(() => {
     return () => {
@@ -181,26 +213,55 @@ export default function AdminPageClient() {
     };
   }, []);
 
+  const openMainTab = (nextTab: MainTab) => {
+    setEditingId(null);
+    setEditBusy(false);
+    setEditDirty(false);
+    setTab(nextTab);
+    setFocusedTab(nextTab);
+    if (nextTab === "detail") setDetailVisited(true);
+    window.history.replaceState(null, "", `/admin?tab=${nextTab}`);
+  };
+
   const setMainTab = (nextTab: MainTab) => {
     if (
       tab === "add" &&
       nextTab !== "add" &&
-      !addSubmittedRef.current &&
-      (addUploading || formState.uploadedFiles.length > 0)
+      (addBusy || formState.uploadedFiles.length > 0)
     ) {
-      showMsg("请先等待上传完成，或发布/清空已上传文件", false);
+      showMsg("请等待上传或发布完成，或清空已上传文件", false);
       return;
     }
-    if (tab === "edit" && editUploading) {
-      showMsg("请等待上传完成后再离开编辑页", false);
-      return;
+    if (tab === "edit") {
+      if (editBusy) {
+        showMsg("请等待当前操作完成后再离开编辑页", false);
+        return;
+      }
+      if (editDirty) {
+        setPendingTab(nextTab);
+        return;
+      }
     }
-    setTab(nextTab);
-    router.replace(`/admin?tab=${nextTab}`, { scroll: false });
+    openMainTab(nextTab);
+  };
+
+  const moveTabFocus = (event: KeyboardEvent<HTMLButtonElement>, currentTab: MainTab) => {
+    const index = MAIN_TABS.indexOf(currentTab);
+    let next: MainTab;
+    switch (event.key) {
+      case "ArrowLeft": next = MAIN_TABS[(index - 1 + MAIN_TABS.length) % MAIN_TABS.length]; break;
+      case "ArrowRight": next = MAIN_TABS[(index + 1) % MAIN_TABS.length]; break;
+      case "Home": next = MAIN_TABS[0]; break;
+      case "End": next = MAIN_TABS[MAIN_TABS.length - 1]; break;
+      default: return;
+    }
+    event.preventDefault();
+    document.getElementById(`admin-tab-${next}`)?.focus();
   };
 
   const saveIntro = async () => {
-    setLoading(true);
+    if (introStatus !== "ready" || savingIntro) return;
+    setSavingIntro(true);
     try {
       const response = await fetch("/api/intro", {
         method: "PUT",
@@ -211,14 +272,15 @@ export default function AdminPageClient() {
     } catch {
       showMsg("保存失败，请检查网络后重试", false);
     } finally {
-      setLoading(false);
+      setSavingIntro(false);
     }
   };
 
   const logout = async () => {
     setLoggingOut(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("Could not log out");
       router.replace("/admin/login");
     } catch {
       showMsg("退出登录失败，请检查网络", false);
@@ -227,7 +289,7 @@ export default function AdminPageClient() {
   };
 
   const moveWork = async (work: Work, direction: "up" | "down") => {
-    if (reorderingRef.current) return;
+    if (workBusyRef.current || worksStatus !== "ready") return;
 
     const index = works.findIndex((item) => item.id === work.id);
     const swapIndex = direction === "up" ? index - 1 : index + 1;
@@ -257,10 +319,8 @@ export default function AdminPageClient() {
         updatedWorks[position] = { ...item, sort_order: sortOrder };
       }
     }
-    setWorks(updatedWorks);
-
-    reorderingRef.current = true;
-    setReordering(true);
+    workBusyRef.current = true;
+    setWorkBusy(true);
 
     try {
       const res = await fetch("/api/works/reorder", {
@@ -270,33 +330,39 @@ export default function AdminPageClient() {
       });
 
       if (!res.ok) {
-        refresh();
-        showMsg(res.status === 409 ? "排序冲突，已刷新，请重试" : "排序失败，已刷新，请重试", false);
-        return;
-      }
-
-      const body = await res.json().catch(() => null) as { updated?: Array<{ id: string; updatedAt: string }> } | null;
-      const versions = new Map(body?.updated?.map((entry) => [entry.id, entry.updatedAt]));
-      setWorks((current) =>
-        current.map((item) => {
+        const refreshed = await refreshWorks();
+        const reason = res.status === 409 ? "排序冲突" : "排序失败";
+        showMsg(refreshed ? `${reason}，已刷新，请重试` : `${reason}，请重新加载作品列表`, false);
+      } else {
+        const body = await res.json() as { updated: Array<{ id: string; updatedAt: string }> };
+        const versions = new Map(body.updated.map((entry) => [entry.id, entry.updatedAt]));
+        if (items.some((item) => !versions.get(item.id))) {
+          await refreshWorks();
+          return;
+        }
+        setWorks(updatedWorks.map((item) => {
           const updatedAt = versions.get(item.id);
           return updatedAt ? { ...item, updated_at: updatedAt } : item;
-        })
-      );
+        }));
+      }
     } catch {
-      refresh();
-      showMsg("排序失败，已刷新，请重试", false);
+      const refreshed = await refreshWorks();
+      showMsg(refreshed ? "排序失败，已刷新，请重试" : "排序失败，请重新加载作品列表", false);
     } finally {
-      reorderingRef.current = false;
-      setReordering(false);
+      workBusyRef.current = false;
+      setWorkBusy(false);
     }
   };
 
   const deleteWork = async (work: Work) => {
+    if (workBusyRef.current) return;
+    workBusyRef.current = true;
+    setWorkBusy(true);
     try {
       const response = await fetch(`/api/works/${work.id}`, { method: "DELETE" });
       if (response.ok) {
-        refresh();
+        setWorks((current) => current.filter((item) => item.id !== work.id));
+        await refreshWorks();
         showMsg("已删除", true);
       } else {
         showMsg("删除失败", false);
@@ -304,11 +370,16 @@ export default function AdminPageClient() {
     } catch {
       showMsg("删除失败，请检查网络后重试", false);
     } finally {
+      workBusyRef.current = false;
+      setWorkBusy(false);
       setPendingDelete(null);
     }
   };
 
   const togglePin = async (work: Work) => {
+    if (workBusyRef.current || worksStatus !== "ready") return;
+    workBusyRef.current = true;
+    setWorkBusy(true);
     try {
       const response = await fetch(`/api/works/${work.id}`, {
         method: "PUT",
@@ -316,26 +387,41 @@ export default function AdminPageClient() {
         body: JSON.stringify({ pinned: !work.pinned, ...expectedVersion(work) }),
       });
       if (response.ok) {
-        refresh();
+        await refreshWorks();
         return;
       }
       if (response.status === 409) {
-        refresh();
-        showMsg("置顶状态冲突，已刷新", false);
+        const refreshed = await refreshWorks();
+        showMsg(refreshed ? "置顶状态冲突，已刷新" : "置顶状态冲突，请重新加载作品列表", false);
         return;
       }
       showMsg("置顶状态更新失败", false);
     } catch {
       showMsg("置顶请求发送失败，请检查网络", false);
+    } finally {
+      workBusyRef.current = false;
+      setWorkBusy(false);
     }
   };
 
+  const selectedTab = tab === "edit" ? "works" : tab;
+  const worksLoadFeedback = worksStatus === "error" ? (
+    <div className="glass mb-4 rounded-2xl p-4 text-sm text-text-muted">
+      <p role="alert">作品列表加载失败</p>
+      <button type="button" className="mt-2 text-accent hover:underline" onClick={() => void refreshWorks()}>
+        重试加载作品
+      </button>
+    </div>
+  ) : worksStatus === "loading" && works.length === 0 ? (
+    <p role="status" className="text-sm text-text-muted">正在加载作品…</p>
+  ) : null;
+
   return (
     <LazyMotion features={loadMotionFeatures}>
-      <div className="mx-auto max-w-4xl px-5 pb-16 pt-24 md:px-6">
+      <main data-admin-console className="mx-auto max-w-4xl px-5 pb-16 pt-24 md:px-6">
         <header className="animate-fade-up fixed left-1/2 top-4 z-[70] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2">
           <nav className="glass-strong flex items-center justify-between gap-2 rounded-full py-1.5 pl-5 pr-1.5">
-            <Link href="/" data-hover className="font-display text-[0.95rem] tracking-wide text-text">
+            <Link href="/" aria-label="回前台" data-hover className="font-display text-[0.95rem] tracking-wide text-text">
               TZH<span className="text-accent">.</span>
             </Link>
             <span className="meta-label hidden sm:block">Admin Console</span>
@@ -357,6 +443,7 @@ export default function AdminPageClient() {
         <AnimatePresence>
           {message && (
             <m.div
+              role={message.ok ? "status" : "alert"}
               initial={{ opacity: 0, y: 16, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 10, scale: 0.97 }}
@@ -373,21 +460,32 @@ export default function AdminPageClient() {
         </AnimatePresence>
 
         <div className="animate-fade-up mb-8 overflow-x-auto [animation-delay:0.08s]">
-          <div role="tablist" aria-label="后台功能" className="glass-chip flex min-w-max gap-1 rounded-full p-1">
+          <div
+            role="tablist"
+            aria-label="后台功能"
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(selectedTab);
+            }}
+            className="glass-chip flex min-w-max gap-1 rounded-full p-1"
+          >
             {MAIN_TABS.map((item) => (
               <button
                 key={item}
                 id={`admin-tab-${item}`}
+                type="button"
                 role="tab"
-                aria-selected={tab === item}
+                aria-selected={selectedTab === item}
                 aria-controls={`admin-panel-${item}`}
+                tabIndex={focusedTab === item ? 0 : -1}
+                onFocus={() => setFocusedTab(item)}
+                onKeyDown={(event) => moveTabFocus(event, item)}
                 onClick={() => setMainTab(item)}
                 data-hover
                 className={`relative min-h-10 rounded-full px-5 text-[0.75rem] tracking-[0.08em] transition-colors duration-300 ${
-                  tab === item ? "text-text" : "text-text-muted hover:text-text"
+                  selectedTab === item ? "text-text" : "text-text-muted hover:text-text"
                 }`}
               >
-                {tab === item && (
+                {selectedTab === item && (
                   <m.span
                     layoutId="admin-tab-bubble"
                     transition={SPRING_SOFT}
@@ -400,35 +498,46 @@ export default function AdminPageClient() {
           </div>
         </div>
 
-        {tab === "intro" && (
-          <div id="admin-panel-intro" role="tabpanel" aria-labelledby="admin-tab-intro" className="animate-fade-up">
-            <IntroForm intro={intro} setIntro={setIntro} tagline={tagline} setTagline={setTagline} onSave={saveIntro} loading={loading} />
-          </div>
-        )}
-        {tab === "detail" && (
-          <div id="admin-panel-detail" role="tabpanel" aria-labelledby="admin-tab-detail" className="animate-fade-up">
-            <DetailSectionsEditor showMsg={showMsg} />
-          </div>
-        )}
-        {tab === "add" && (
-          <div id="admin-panel-add" role="tabpanel" aria-labelledby="admin-tab-add" className="animate-fade-up">
+        <div id="admin-panel-intro" role="tabpanel" aria-labelledby="admin-tab-intro" className="animate-fade-up" hidden={tab !== "intro"}>
+          {tab === "intro" && (
+            <>
+              {introStatus === "loading" && <p role="status" className="text-sm text-text-muted">正在加载个人介绍…</p>}
+              {introStatus === "error" && (
+                <div className="glass rounded-2xl p-4 text-sm text-text-muted">
+                  <p role="alert">个人介绍加载失败</p>
+                  <button type="button" className="mt-2 text-accent hover:underline" onClick={() => void loadIntro()}>
+                    重试加载个人介绍
+                  </button>
+                </div>
+              )}
+              {introStatus === "ready" && (
+                <IntroForm intro={intro} setIntro={setIntro} tagline={tagline} setTagline={setTagline} onSave={saveIntro} loading={savingIntro} />
+              )}
+            </>
+          )}
+        </div>
+        <div id="admin-panel-detail" role="tabpanel" aria-labelledby="admin-tab-detail" className="animate-fade-up" hidden={tab !== "detail"}>
+          {detailVisited && <DetailSectionsEditor showMsg={showMsg} />}
+        </div>
+        <div id="admin-panel-add" role="tabpanel" aria-labelledby="admin-tab-add" className="animate-fade-up" hidden={tab !== "add"}>
+          {tab === "add" && (
             <AddWorkForm
               formState={formState}
               setFormState={setFormState}
-              onUploadingChange={setAddUploading}
+              onBusyChange={setAddBusy}
               onDone={() => {
-                addSubmittedRef.current = true;
-                setFormState(createEmptyWorkFormState());
-                refresh();
-                setMainTab("works");
-                addSubmittedRef.current = false;
+                setAddBusy(false);
+                void refreshWorks();
+                openMainTab("works");
+                document.getElementById("admin-tab-works")?.focus();
               }}
               showMsg={showMsg}
             />
-          </div>
-        )}
-        {tab === "works" && (
-          <div id="admin-panel-works" role="tabpanel" aria-labelledby="admin-tab-works" className="animate-fade-up">
+          )}
+        </div>
+        <div id="admin-panel-works" role="tabpanel" aria-labelledby="admin-tab-works" className="animate-fade-up" hidden={selectedTab !== "works"}>
+          {tab === "works" && worksLoadFeedback}
+          {tab === "works" && (worksStatus === "ready" || works.length > 0) && (
             <WorkList
               works={works}
               onDelete={setPendingDelete}
@@ -438,53 +547,65 @@ export default function AdminPageClient() {
                 setTab("edit");
               }}
               onReorder={moveWork}
-              reordering={reordering}
-              loading={loading}
+              disabled={workBusy || worksStatus !== "ready"}
             />
-          </div>
-        )}
-        {tab === "edit" && editingId && (
-          <div className="animate-fade-up">
-            <EditWorkForm
-              workId={editingId}
-              onUploadingChange={setEditUploading}
-              onDone={() => {
-                refresh();
-                setEditingId(null);
-                setMainTab("works");
-              }}
-              onCancel={() => {
-                setEditingId(null);
-                setMainTab("works");
-              }}
-              showMsg={showMsg}
-            />
-          </div>
-        )}
-        {tab === "visitors" && (
-          <div id="admin-panel-visitors" role="tabpanel" aria-labelledby="admin-tab-visitors" className="animate-fade-up">
-            <VisitorsPanel />
-          </div>
-        )}
-        {tab === "storage" && (
-          <div id="admin-panel-storage" role="tabpanel" aria-labelledby="admin-tab-storage" className="animate-fade-up">
+          )}
+          {tab === "edit" && editingId && (
+            <div ref={editPanelRef} tabIndex={-1} role="region" aria-label="编辑作品" className="outline-none">
+              <EditWorkForm
+                workId={editingId}
+                onBusyChange={setEditBusy}
+                onDirtyChange={setEditDirty}
+                onDone={() => {
+                  void refreshWorks();
+                  openMainTab("works");
+                  document.getElementById("admin-tab-works")?.focus();
+                }}
+                onCancel={() => {
+                  openMainTab("works");
+                  document.getElementById("admin-tab-works")?.focus();
+                }}
+                showMsg={showMsg}
+              />
+            </div>
+          )}
+        </div>
+        <div id="admin-panel-visitors" role="tabpanel" aria-labelledby="admin-tab-visitors" className="animate-fade-up" hidden={tab !== "visitors"}>
+          {tab === "visitors" && <VisitorsPanel />}
+        </div>
+        <div id="admin-panel-storage" role="tabpanel" aria-labelledby="admin-tab-storage" className="animate-fade-up" hidden={tab !== "storage"}>
+          {tab === "storage" && worksLoadFeedback}
+          {tab === "storage" && (
             <StoragePanel
-              works={works}
+              works={worksStatus === "ready" || works.length > 0 ? works : null}
               onMaintenance={() => void runMaintenance(false)}
               maintenanceRunning={maintenanceRunning}
             />
-          </div>
-        )}
+          )}
+        </div>
 
         <ConfirmDialog
           open={!!pendingDelete}
           title="删除作品"
           body={pendingDelete ? `将删除《${pendingDelete.title}》以及关联的 R2 图片，此操作无法在后台撤销。` : ""}
-          confirmText="删除"
+          confirmText={workBusy ? "删除中…" : "删除"}
+          busy={workBusy}
           onCancel={() => setPendingDelete(null)}
           onConfirm={() => pendingDelete && deleteWork(pendingDelete)}
         />
-      </div>
+        <ConfirmDialog
+          open={pendingTab !== null}
+          title="放弃作品修改"
+          body="当前有未保存的修改。离开编辑页会丢弃草稿和本次上传的图片。"
+          confirmText="放弃并离开"
+          onCancel={() => setPendingTab(null)}
+          onConfirm={() => {
+            if (!pendingTab) return;
+            openMainTab(pendingTab);
+            setPendingTab(null);
+          }}
+        />
+      </main>
     </LazyMotion>
   );
 }

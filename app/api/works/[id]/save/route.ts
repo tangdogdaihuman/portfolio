@@ -157,8 +157,8 @@ export async function PUT(
     revalidatePath("/");
     revalidatePath("/sitemap.xml");
     revalidatePath(`/work/${workId}`);
-    revalidateTag("works", "max");
-    revalidateTag(`work:${workId}`, "max");
+    revalidateTag("works", { expire: 0 });
+    revalidateTag(`work:${workId}`, { expire: 0 });
     return ok({ updated: true, updatedAt, count: images.length });
   } catch (error) {
     reportApiError({

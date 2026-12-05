@@ -132,8 +132,8 @@ export async function POST(
       if (!work.rows[0].image_url) {
         const first = valid[0];
         await transaction.execute({
-          sql: "UPDATE works SET image_url = ?, thumb_url = ? WHERE id = ?",
-          args: [first.imageUrl, first.thumbUrl, workId],
+          sql: "UPDATE works SET image_url = ?, thumb_url = ?, image_size = ? WHERE id = ?",
+          args: [first.imageUrl, first.thumbUrl, first.imageSize, workId],
         });
       }
 
@@ -155,8 +155,8 @@ export async function POST(
   revalidatePath("/");
   revalidatePath("/sitemap.xml");
   revalidatePath(`/work/${workId}`);
-  revalidateTag("works", "max");
-  revalidateTag(`work:${workId}`, "max");
+  revalidateTag("works", { expire: 0 });
+  revalidateTag(`work:${workId}`, { expire: 0 });
   return ok({ ids: valid.map((v) => v.id) }, 201, "Created");
 }
 
@@ -223,8 +223,8 @@ export async function DELETE(
   revalidatePath("/");
   revalidatePath("/sitemap.xml");
   revalidatePath(`/work/${workId}`);
-  revalidateTag("works", "max");
-  revalidateTag(`work:${workId}`, "max");
+  revalidateTag("works", { expire: 0 });
+  revalidateTag(`work:${workId}`, { expire: 0 });
   return ok({ cleared: true });
 }
 
@@ -298,8 +298,8 @@ export async function PUT(
     if (valid.length > 0) {
       const cover = chooseCoverImage(valid, currentWork.rows[0] as Record<string, unknown>);
       await transaction.execute({
-        sql: "UPDATE works SET image_url = ?, thumb_url = ? WHERE id = ?",
-        args: [cover.imageUrl, cover.thumbUrl, workId],
+        sql: "UPDATE works SET image_url = ?, thumb_url = ?, image_size = ? WHERE id = ?",
+        args: [cover.imageUrl, cover.thumbUrl, cover.imageSize, workId],
       });
     }
 
@@ -326,8 +326,8 @@ export async function PUT(
   revalidatePath("/");
   revalidatePath("/sitemap.xml");
   revalidatePath(`/work/${workId}`);
-  revalidateTag("works", "max");
-  revalidateTag(`work:${workId}`, "max");
+  revalidateTag("works", { expire: 0 });
+  revalidateTag(`work:${workId}`, { expire: 0 });
   return ok({ replaced: true, count: valid.length });
 }
 

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Anton, JetBrains_Mono, Space_Grotesk } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import AuroraCanvas from "@/components/aurora-canvas";
 import SmoothScroll from "@/components/smooth-scroll";
@@ -8,22 +8,22 @@ import DeferredFontStylesheet from "@/components/deferred-font-stylesheet";
 
 const NOTO_SERIF_SC_URL = "https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700;800&display=swap";
 
-const anton = Anton({
+const anton = localFont({
+  src: "./fonts/anton-latin.woff2",
   variable: "--font-display-en",
-  subsets: ["latin"],
   weight: "400",
 });
 
-const spaceGrotesk = Space_Grotesk({
+const spaceGrotesk = localFont({
+  src: "./fonts/space-grotesk-latin.woff2",
   variable: "--font-inter",
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
+  weight: "400 700",
 });
 
-const jbMono = JetBrains_Mono({
+const jbMono = localFont({
+  src: "./fonts/jetbrains-mono-latin.woff2",
   variable: "--font-jbmono",
-  subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: "400 500",
 });
 
 export const metadata: Metadata = {

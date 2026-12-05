@@ -93,17 +93,23 @@ function renderBoldContent(text: string) {
 const SiteNav = memo(function SiteNav({
   worksCount,
   sectionsCount,
+  showAbout,
 }: {
   worksCount: number;
   sectionsCount: number;
+  showAbout: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const active = useActiveHomeSection(worksCount, sectionsCount);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        menuButtonRef.current?.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -114,6 +120,7 @@ const SiteNav = memo(function SiteNav({
     { id: "about", label: "关于" },
     { id: "contact", label: "联系" },
   ];
+  const visibleLinks = links.filter((link) => showAbout || link.id !== "about");
 
   return (
     <header className="fixed top-4 left-1/2 z-[70] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2">
@@ -127,10 +134,11 @@ const SiteNav = memo(function SiteNav({
           TZH<span className="text-accent">.</span>
         </a>
         <div className="hidden items-center gap-1 md:flex">
-          {links.map((link) => (
+          {visibleLinks.map((link) => (
             <a
               key={link.id}
               href={`#${link.id}`}
+              aria-current={active === link.id ? "location" : undefined}
               data-hover
               className={`meta-label relative rounded-full px-3.5 py-2 transition-colors duration-300 ${
                 active === link.id ? "text-text" : "hover:text-text"
@@ -150,6 +158,7 @@ const SiteNav = memo(function SiteNav({
         <div className="flex items-center gap-2">
           <ThemeToggle flat />
           <button
+            ref={menuButtonRef}
             type="button"
             aria-label={open ? "关闭导航菜单" : "打开导航菜单"}
             aria-expanded={open}
@@ -181,10 +190,11 @@ const SiteNav = memo(function SiteNav({
             transition={{ duration: 0.35, ease: EASE_OUT }}
             className="panel-strong mt-2 rounded-3xl p-2 md:hidden"
           >
-            {links.map((link) => (
+            {visibleLinks.map((link) => (
               <a
                 key={link.id}
                 href={`#${link.id}`}
+                aria-current={active === link.id ? "location" : undefined}
                 onClick={() => setOpen(false)}
                 className={`block rounded-2xl px-4 py-3.5 text-sm transition-colors ${
                   active === link.id ? "bg-accent/10 text-text" : "text-text-muted hover:text-text"
@@ -250,7 +260,7 @@ function WorkCard({ work, index, priority }: { work: HomeWork; index: number; pr
     <Link
       href={`/work/${work.id}`}
       data-cursor="查看"
-      className="group block outline-none"
+      className="group block"
       aria-label={work.title}
     >
       <div className="relative overflow-hidden rounded-[6px] border border-border/60 bg-surface/40 shadow-[0_18px_50px_-24px_rgba(0,0,0,0.45)] transition-[border-color,box-shadow] duration-500 group-hover:border-accent/35 group-hover:shadow-[0_28px_70px_-24px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]">
@@ -492,11 +502,12 @@ export default function HomeClient({
   const heroFilter = useTransform(heroBlur, (v) => `blur(${v}px)`);
 
   const introLines = useMemo(() => intro.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 6), [intro]);
+  const showAbout = introLines.length > 0 || detailSections.length > 0;
 
   return (
     <MotionConfig reducedMotion="user">
       <LazyMotion features={loadMotionFeatures}>
-        <SiteNav worksCount={works.length} sectionsCount={detailSections.length} />
+        <SiteNav worksCount={works.length} sectionsCount={detailSections.length} showAbout={showAbout} />
 
         <main className="relative">
           <section ref={heroRef} className="relative flex min-h-svh flex-col justify-center overflow-hidden px-5 md:px-12">
@@ -640,7 +651,7 @@ export default function HomeClient({
             </div>
           </div>
 
-          <section id="works" className="relative mx-auto max-w-[90rem] scroll-mt-28 px-5 pb-24 pt-20 md:px-8 md:pt-24">
+          <section id="works" tabIndex={-1} className="relative mx-auto max-w-[90rem] scroll-mt-28 px-5 pb-24 pt-20 md:px-8 md:pt-24">
             <Reveal>
               <div className="flex items-end justify-between gap-6">
                 <div>
@@ -798,8 +809,8 @@ export default function HomeClient({
             </div>
           </section>
 
-          {(introLines.length > 0 || detailSections.length > 0) && (
-            <section id="about" className="relative mx-auto max-w-[90rem] scroll-mt-28 px-5 pb-24 md:px-8">
+          {showAbout && (
+            <section id="about" tabIndex={-1} className="relative mx-auto max-w-[90rem] scroll-mt-28 px-5 pb-24 md:px-8">
               <Reveal>
                 <p className="meta-label">02 / About</p>
                 <h2 className="font-display mt-3 font-extrabold text-[clamp(2.8rem,8vw,6.4rem)] leading-none text-text">关于我</h2>
@@ -884,7 +895,7 @@ export default function HomeClient({
             </section>
           )}
 
-          <section id="contact" className="relative mx-auto max-w-[90rem] scroll-mt-28 px-5 pb-20 md:px-8">
+          <section id="contact" tabIndex={-1} className="relative mx-auto max-w-[90rem] scroll-mt-28 px-5 pb-20 md:px-8">
             <Reveal>
               <p className="meta-label">03 / Contact</p>
               <h2 className="font-display mt-3 font-extrabold text-[clamp(2.8rem,8vw,6.4rem)] leading-none text-text">联系我</h2>

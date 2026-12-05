@@ -85,10 +85,10 @@ export async function PUT(req: NextRequest) {
     await writeAuditLog(req, "work.reorder", { items: parsed.data.items.map((item) => ({ id: item.id, sortOrder: item.sortOrder })) });
     revalidatePath("/");
     revalidatePath("/sitemap.xml");
-    revalidateTag("works", "max");
+    revalidateTag("works", { expire: 0 });
     for (const item of parsed.data.items) {
       revalidatePath(`/work/${item.id}`);
-      revalidateTag(`work:${item.id}`, "max");
+      revalidateTag(`work:${item.id}`, { expire: 0 });
     }
     return ok({ updated });
   } catch (error) {

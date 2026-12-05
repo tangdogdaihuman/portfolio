@@ -10,7 +10,7 @@ import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { getIdempotencyStore } from "@/lib/idempotency-store";
 import { fail, ok } from "@/lib/api-response";
 import { readJsonBody } from "@/lib/request-body";
-import { formatBytes, getUploadLimitForType } from "@/lib/upload-policy";
+import { formatBytes, getUploadLimitForType, getUploadThumbnailKey } from "@/lib/upload-policy";
 
 const ALLOWED = new Set(["image/jpeg", "image/png", "image/webp", "image/avif", "video/mp4", "video/webm", "video/quicktime", "video/x-msvideo", "video/x-matroska"]);
 
@@ -24,6 +24,14 @@ const EXT_MAP: Record<string, string> = {
   "image/avif": "avif",
   "video/mp4": "mp4",
   "video/webm": "webm",
+};
+
+type UploadLink = {
+  uploadUrl: string;
+  originalKey: string;
+  imageUrl: string;
+  thumbUrl: string;
+  contentType: string;
 };
 
 export async function POST(req: NextRequest) {
@@ -41,14 +49,14 @@ export async function POST(req: NextRequest) {
     }
     const input = body.data as Record<string, unknown>;
     const contentType = input.contentType as string;
-    const fileSize = Number(input.fileSize);
+    const { fileSize } = input;
     const requestId = typeof input.requestId === "string" ? input.requestId : "";
     if (!ALLOWED.has(contentType)) {
       reportMetric({ scope: "upload.presigned.invalid_type", value: 1, path: req.nextUrl.pathname, meta: { contentType } });
       return fail("BAD_REQUEST", "Invalid file type", 400);
     }
     const limit = getUploadLimitForType(contentType);
-    if (!Number.isFinite(fileSize) || fileSize <= 0 || !limit) {
+    if (typeof fileSize !== "number" || !Number.isSafeInteger(fileSize) || fileSize <= 0 || !limit) {
       return fail("BAD_REQUEST", "Invalid file size", 400);
     }
     if (fileSize > limit) {
@@ -57,13 +65,13 @@ export async function POST(req: NextRequest) {
     }
     const cacheKey = requestId ? `upload:presigned:${requestId}` : "";
     const cached = cacheKey
-      ? getIdempotencyStore().get<{ uploadUrl: string; originalKey: string; imageUrl: string; contentType: string }>(cacheKey)
+      ? getIdempotencyStore().get<{ payload: UploadLink; fileSize: number }>(cacheKey)
       : null;
     if (cached) {
-      if (cached.contentType !== contentType) {
-        return fail("BAD_REQUEST", "Request ID reused with different content type", 400);
+      if (cached.payload.contentType !== contentType || cached.fileSize !== fileSize) {
+        return fail("BAD_REQUEST", "Request ID reused with different file details", 400);
       }
-      return ok({ uploadUrl: cached.uploadUrl, originalKey: cached.originalKey, imageUrl: cached.imageUrl });
+      return ok(cached.payload);
     }
     const ext = EXT_MAP[contentType] || "png";
     const id = createId();
@@ -75,19 +83,21 @@ export async function POST(req: NextRequest) {
         Bucket: R2_BUCKET,
         Key: originalKey,
         ContentType: contentType,
+        ContentLength: fileSize,
         CacheControl: IMMUTABLE_CACHE_CONTROL,
       }),
-      { expiresIn: 300, signableHeaders: new Set(["cache-control"]) }
+      { expiresIn: 300, signableHeaders: new Set(["cache-control", "content-length", "content-type"]) }
     );
 
     const payload = {
       uploadUrl: signedUrl,
       originalKey,
       imageUrl: publicUrl(originalKey),
+      thumbUrl: publicUrl(getUploadThumbnailKey(originalKey) ?? originalKey),
       contentType,
     };
     if (cacheKey) {
-      getIdempotencyStore().set(cacheKey, payload, 4 * 60 * 1000);
+      getIdempotencyStore().set(cacheKey, { payload, fileSize }, 4 * 60 * 1000);
     }
     return ok(payload);
   } catch (error) {

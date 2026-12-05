@@ -10,23 +10,21 @@ export default function WorkList({
   onTogglePin,
   onEdit,
   onReorder,
-  reordering = false,
-  loading = false,
+  disabled = false,
 }: {
   works: Work[];
   onDelete: (work: Work) => void;
   onTogglePin: (work: Work) => void;
   onEdit: (id: string) => void;
   onReorder: (work: Work, direction: "up" | "down") => void;
-  reordering?: boolean;
-  loading?: boolean;
+  disabled?: boolean;
 }) {
   const totalWeight = works.reduce((sum, work) => sum + (work.size_weight ?? 1), 0);
 
   return (
     <div className="space-y-3">
       {works.length === 0 && (
-        <p className="text-text-muted text-sm">{loading ? "加载中…" : "暂无作品"}</p>
+        <p className="text-text-muted text-sm">暂无作品</p>
       )}
       {works.map((work, i) => {
         const wgt = work.size_weight ?? 1;
@@ -39,7 +37,7 @@ export default function WorkList({
             key={work.id}
             className="glass rounded-[24px] p-4 md:p-5"
           >
-            <div className="flex items-start gap-4">
+            <div className="flex flex-wrap items-start gap-4 sm:flex-nowrap">
               {isVideoUrl(work.thumb_url) ? (
                 <video
                   src={work.thumb_url}
@@ -78,7 +76,7 @@ export default function WorkList({
                     {work.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="text-[11px] text-text-muted border border-border/60 px-2.5 py-0.5 rounded-full"
+                        className="max-w-full break-all text-[11px] text-text-muted border border-border/60 px-2.5 py-0.5 rounded-full"
                       >
                         {tag}
                       </span>
@@ -92,11 +90,11 @@ export default function WorkList({
                   <span className="text-[10px] text-text-muted">{wgt.toFixed(1)} / {wpct.toFixed(1)}%</span>
                 </div>
               </div>
-              <div className="flex flex-col gap-1.5 flex-shrink-0">
+              <div className="flex basis-full flex-wrap gap-1.5 sm:shrink-0 sm:basis-auto sm:flex-col">
                 <div className="glass-chip inline-flex overflow-hidden rounded-full">
                   <button
                     onClick={() => onReorder(work, "up")}
-                    disabled={reordering || !canMoveUp}
+                    disabled={disabled || !canMoveUp}
                     title={i > 0 && !canMoveUp ? "置顶作品和普通作品分开排序" : undefined}
                     className="min-h-10 min-w-10 text-xs text-text-muted hover:text-accent disabled:opacity-30"
                     aria-label="上移排序"
@@ -105,7 +103,7 @@ export default function WorkList({
                   </button>
                   <button
                     onClick={() => onReorder(work, "down")}
-                    disabled={reordering || !canMoveDown}
+                    disabled={disabled || !canMoveDown}
                     title={i < works.length - 1 && !canMoveDown ? "置顶作品和普通作品分开排序" : undefined}
                     className="min-h-10 min-w-10 border-l border-border/60 text-xs text-text-muted hover:text-accent disabled:opacity-30"
                     aria-label="下移排序"
@@ -113,9 +111,9 @@ export default function WorkList({
                     ↓
                   </button>
                 </div>
-                <button onClick={() => onTogglePin(work)} className="glass-chip min-h-10 rounded-full px-3.5 text-xs text-text-muted hover:text-text transition-colors">{work.pinned ? "取消置顶" : "置顶"}</button>
-                <button onClick={() => onEdit(work.id)} className="glass-chip min-h-10 rounded-full px-3.5 text-xs text-text-muted hover:text-text transition-colors">编辑</button>
-                <button onClick={() => onDelete(work)} className="min-h-10 rounded-full border border-red-400/30 px-3.5 text-xs text-red-300/80 hover:border-red-400/50 hover:text-red-300 transition-colors">删除</button>
+                <button type="button" disabled={disabled} onClick={() => onTogglePin(work)} className="glass-chip min-h-10 rounded-full px-3.5 text-xs text-text-muted hover:text-text transition-colors disabled:opacity-50">{work.pinned ? "取消置顶" : "置顶"}</button>
+                <button type="button" disabled={disabled} onClick={() => onEdit(work.id)} className="glass-chip min-h-10 rounded-full px-3.5 text-xs text-text-muted hover:text-text transition-colors disabled:opacity-50">编辑</button>
+                <button type="button" disabled={disabled} onClick={() => onDelete(work)} className="min-h-10 rounded-full border border-red-400/30 px-3.5 text-xs text-red-300/80 hover:border-red-400/50 hover:text-red-300 transition-colors disabled:opacity-50">删除</button>
               </div>
             </div>
             <div className="mt-4 text-xs text-text-muted">

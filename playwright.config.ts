@@ -1,7 +1,16 @@
 import { defineConfig } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 
-const port = 3000;
+const port = Number(process.env.PLAYWRIGHT_PORT ?? 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("PLAYWRIGHT_PORT must be a valid TCP port");
+}
 const baseURL = `http://127.0.0.1:${port}`;
+const databaseUrl = process.env.PLAYWRIGHT_DATABASE_URL ?? `file:./tmp-e2e-${randomUUID()}.db`;
+if (!/^file:\.\/tmp-e2e-[a-f0-9-]{36}\.db$/i.test(databaseUrl)) {
+  throw new Error("Playwright requires an isolated local SQLite database");
+}
+process.env.PLAYWRIGHT_DATABASE_URL = databaseUrl;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -19,8 +28,13 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120000,
     env: {
-      DATABASE_URL: "file:./e2e.db",
+      DATABASE_URL: databaseUrl,
       DATABASE_AUTH_TOKEN: "",
+      UPSTASH_REDIS_REST_URL: "",
+      UPSTASH_REDIS_REST_TOKEN: "",
+      MONITORING_WEBHOOK_URL: "",
+      EMAIL_USER: "",
+      EMAIL_PASS: "",
       ADMIN_SECRET_KEY: "e2e-admin-secret",
       CRON_SECRET: "e2e-cron-secret",
       R2_ACCOUNT_ID: "local",

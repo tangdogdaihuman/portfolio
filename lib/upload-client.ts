@@ -52,7 +52,7 @@ export async function uploadImageToR2(file: File): Promise<UploadedFile> {
     body: JSON.stringify({ contentType: file.type, fileSize: file.size, requestId }),
   });
   if (!presignedRes.ok) throw new Error(await readError(presignedRes, "获取上传地址失败"));
-  const { uploadUrl, originalKey, imageUrl } = await presignedRes.json();
+  const { uploadUrl, originalKey, imageUrl, thumbUrl = "" } = await presignedRes.json();
 
   try {
     const uploadRes = await fetch(uploadUrl, {
@@ -84,7 +84,7 @@ export async function uploadImageToR2(file: File): Promise<UploadedFile> {
       originalFileName: file.name,
     };
   } catch (error) {
-    await cleanupUploadedFiles([{ imageUrl, thumbUrl: "" }]);
+    await cleanupUploadedFiles([{ imageUrl, thumbUrl }]);
     throw error;
   }
 }

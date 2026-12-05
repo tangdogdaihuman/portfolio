@@ -1,6 +1,6 @@
 import { expect, request, test, type APIRequestContext, type Page, type Response } from "@playwright/test";
 import { createClient } from "@libsql/client";
-import { ADMIN_SECRET, newAdminApi, toAdminBaseURL } from "./admin-api";
+import { ADMIN_SECRET, E2E_DATABASE_URL, newAdminApi, toAdminBaseURL } from "./admin-api";
 
 const WORK_IMAGE = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='1400'%20height='1800'%3E%3Crect%20width='1400'%20height='1800'%20fill='%23101010'/%3E%3C/svg%3E";
 const WORK_THUMB = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='700'%20height='900'%3E%3Crect%20width='700'%20height='900'%20fill='%23334455'/%3E%3C/svg%3E";
@@ -12,6 +12,35 @@ const GALLERY_IMAGES = [
 
 let createdWorkId = "";
 let createdWorkTitle = "";
+
+test("重试同一次作品发布时返回已保存的作品", async ({ baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const ids = new Set<string>();
+  const data = {
+    requestId: crypto.randomUUID(),
+    title: `发布重试 ${Date.now()}`,
+    description: "请求响应丢失后重试",
+    imageUrl: WORK_IMAGE,
+    thumbUrl: WORK_THUMB,
+    images: [{ imageUrl: WORK_IMAGE, thumbUrl: WORK_THUMB }],
+  };
+  try {
+    const first = await api.post("/api/works", { data });
+    expect(first.status(), await first.text()).toBe(201);
+    const initial = await first.json();
+    ids.add(initial.id);
+    const retried = await api.post("/api/works", { data });
+    expect(retried.ok(), await retried.text()).toBeTruthy();
+    const replay = await retried.json();
+    ids.add(replay.id);
+    expect(replay.id).toBe(initial.id);
+    const images = await api.get(`/api/works/${initial.id}/images`);
+    expect(await images.json()).toHaveLength(1);
+  } finally {
+    for (const id of ids) await api.delete(`/api/works/${id}`);
+    await api.dispose();
+  }
+});
 
 async function loginAndCreateWork(baseURL: string) {
   const api = await newAdminApi(baseURL);
@@ -198,7 +227,7 @@ test("详细介绍富文本会过滤危险 HTML", async ({ page, baseURL }) => {
 });
 
 async function findR2DeleteJobContaining(value: string) {
-  const client = createClient({ url: "file:./e2e.db" });
+  const client = createClient({ url: E2E_DATABASE_URL });
   try {
     return await client.execute({
       sql: "SELECT urls_json FROM r2_delete_jobs WHERE urls_json LIKE ?",
@@ -210,7 +239,7 @@ async function findR2DeleteJobContaining(value: string) {
 }
 
 async function clearR2DeleteJobs() {
-  const client = createClient({ url: "file:./e2e.db" });
+  const client = createClient({ url: E2E_DATABASE_URL });
   try {
     await client.execute("DELETE FROM r2_delete_jobs");
   } finally {

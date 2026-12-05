@@ -6,6 +6,13 @@ import { rateLimit } from "@/lib/api-security";
 const COOKIE_NAME = "admin_token";
 const MAX_AGE = 60 * 60 * 24 * 7;
 
+function redirectAfterBookmark(req: NextRequest, target: string) {
+  const response = NextResponse.redirect(new URL(target, req.url));
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
+  return response;
+}
+
 async function proxy(req: NextRequest) {
   const url = new URL(req.url);
   const { pathname } = url;
@@ -21,15 +28,14 @@ async function proxy(req: NextRequest) {
   if (keyParam) {
     const limited = await rateLimit(req, "admin-key-guess", 20, 5 * 60 * 1000, "global");
     if (limited) {
-      return NextResponse.redirect(new URL("/admin/login?error=rate_limited", req.url));
+      return redirectAfterBookmark(req, "/admin/login?error=rate_limited");
     }
     const a = Buffer.from(keyParam);
     const b = Buffer.from(secret);
     if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
       const token = signToken(secret);
       const targetPathname = pathname === "/admin/login" ? "/admin" : (pathname.startsWith("/admin") ? pathname : "/admin");
-      const response = NextResponse.redirect(new URL(targetPathname, req.url));
-      response.headers.set("Cache-Control", "no-store");
+      const response = redirectAfterBookmark(req, targetPathname);
       response.cookies.set(COOKIE_NAME, token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
@@ -39,7 +45,7 @@ async function proxy(req: NextRequest) {
       });
       return response;
     }
-    return NextResponse.redirect(new URL("/admin/login?error=invalid_key", req.url));
+    return redirectAfterBookmark(req, "/admin/login?error=invalid_key");
   }
 
   if (pathname === "/admin/login") {

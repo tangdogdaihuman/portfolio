@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
   }
 
   revalidatePath("/");
-  revalidateTag("detail-sections", "max");
+  revalidateTag("detail-sections", { expire: 0 });
   return ok({ id }, 201, "Created");
 }
 

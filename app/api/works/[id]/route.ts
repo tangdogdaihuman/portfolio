@@ -144,8 +144,8 @@ export async function PUT(
     revalidatePath("/");
     revalidatePath("/sitemap.xml");
     revalidatePath(`/work/${id}`);
-    revalidateTag("works", "max");
-    revalidateTag(`work:${id}`, "max");
+    revalidateTag("works", { expire: 0 });
+    revalidateTag(`work:${id}`, { expire: 0 });
     return ok({ updated: true, updatedAt });
   } catch (error) {
     reportApiError({
@@ -209,8 +209,8 @@ export async function DELETE(
     revalidatePath("/");
     revalidatePath("/sitemap.xml");
     revalidatePath(`/work/${id}`);
-    revalidateTag("works", "max");
-    revalidateTag(`work:${id}`, "max");
+    revalidateTag("works", { expire: 0 });
+    revalidateTag(`work:${id}`, { expire: 0 });
     return ok({ deleted: true });
   } catch (error) {
     reportApiError({

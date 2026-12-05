@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page, type Response } from "@playwright/test";
 import { createClient } from "@libsql/client";
-import { ADMIN_SECRET, newAdminApi, toAdminBaseURL } from "./admin-api";
+import { ADMIN_SECRET, E2E_DATABASE_URL, newAdminApi, toAdminBaseURL } from "./admin-api";
 
 const WORK_IMAGE = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='1400'%20height='1800'%3E%3Crect%20width='1400'%20height='1800'%20fill='%23101010'/%3E%3C/svg%3E";
 const WORK_THUMB = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='700'%20height='900'%3E%3Crect%20width='700'%20height='900'%20fill='%23334455'/%3E%3C/svg%3E";
@@ -68,7 +68,7 @@ async function waitForReorderResponse(page: Page, action: () => Promise<void>) {
 }
 
 function findR2DeleteJobContaining(value: string) {
-  const client = createClient({ url: "file:./e2e.db" });
+  const client = createClient({ url: E2E_DATABASE_URL });
   return client
     .execute({
       sql: "SELECT urls_json FROM r2_delete_jobs WHERE urls_json LIKE ?",
@@ -489,11 +489,10 @@ test("站点地图包含作品条目且 lastmod 可解析", async ({ request, ba
     const body = await response.text();
     expect(body).toContain("<urlset");
     expect(body).toContain(`/work/${workId}`);
-    const lastMods = [...body.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((match) => match[1]);
-    expect(lastMods.length).toBeGreaterThan(1);
-    for (const lastMod of lastMods) {
-      expect(Number.isNaN(new Date(lastMod).getTime())).toBe(false);
-    }
+    const workEntry = body.split("</url>").find((entry) => entry.includes(`/work/${workId}</loc>`));
+    const lastMod = workEntry?.match(/<lastmod>([^<]+)<\/lastmod>/)?.[1];
+    expect(lastMod).toBeDefined();
+    expect(Number.isNaN(new Date(lastMod!).getTime())).toBe(false);
   } finally {
     await api.delete(`/api/works/${workId}`);
     await api.dispose();

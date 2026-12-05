@@ -53,9 +53,9 @@ export async function generateMetadata(
   const data = await getWork(id);
   if (!data) return {};
 
-  const ogCover = isVideoUrl(data.work.thumb_url)
-    ? data.images.find((image) => image.media_type === "image" && image.thumb_url)?.thumb_url || ""
-    : data.work.thumb_url;
+  const path = `/work/${encodeURIComponent(id)}`;
+  const ogCover = [data.work.thumb_url, ...data.images.map((image) => image.thumb_url)]
+    .find((url) => /^https?:\/\//i.test(url) && !isVideoUrl(url)) ?? "/og-default.jpg";
 
   return {
     title: data.work.title,
@@ -64,11 +64,18 @@ export async function generateMetadata(
       title: data.work.title,
       description: data.work.description,
       type: "article",
-      images: ogCover ? [{ url: ogCover }] : undefined,
+      url: path,
+      siteName: "Tang Zihang Portfolio",
+      locale: "zh_CN",
+      images: [{ url: ogCover, alt: data.work.title }],
     },
-    alternates: {
-      canonical: `/work/${id}`,
+    twitter: {
+      card: "summary_large_image",
+      title: data.work.title,
+      description: data.work.description,
+      images: [ogCover],
     },
+    alternates: { canonical: path },
   };
 }
 

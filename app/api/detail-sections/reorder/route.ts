@@ -52,6 +52,6 @@ export async function PUT(req: NextRequest) {
   }
 
   revalidatePath("/");
-  revalidateTag("detail-sections", "max");
+  revalidateTag("detail-sections", { expire: 0 });
   return ok({ updated: true });
 }

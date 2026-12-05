@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { cleanupUploadedFiles, type UploadedFile } from "@/lib/upload-client";
 import { UPLOAD_LIMIT_HINT } from "@/lib/upload-policy";
 import {
@@ -27,16 +27,17 @@ export default function AddWorkForm({
   setFormState,
   onDone,
   showMsg,
-  onUploadingChange,
+  onBusyChange,
 }: {
   formState: WorkFormState;
   setFormState: Dispatch<SetStateAction<WorkFormState>>;
   onDone: () => void;
   showMsg: (text: string, ok: boolean) => void;
-  onUploadingChange?: (uploading: boolean) => void;
+  onBusyChange: (busy: boolean) => void;
 }) {
   const [previewIndex, setPreviewIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const requestIdRef = useRef<string | null>(null);
 
   const {
     title,
@@ -71,8 +72,8 @@ export default function AddWorkForm({
   } = useMultiFileUpload({ onUploaded: handleUploaded });
 
   useEffect(() => {
-    onUploadingChange?.(uploading);
-  }, [onUploadingChange, uploading]);
+    onBusyChange(uploading || submitting);
+  }, [onBusyChange, submitting, uploading]);
 
   const handleUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
@@ -91,10 +92,12 @@ export default function AddWorkForm({
       void cleanupUploadedFiles(uploadedFiles);
     }
     setFormState(createEmptyWorkFormState());
+    requestIdRef.current = null;
     setPreviewIndex(0);
   };
 
   const createWork = async () => {
+    if (submitting || uploading) return;
     const cleanTitle = title.trim();
     const cleanDescription = description.trim();
     if (!cleanTitle || !cleanDescription || uploadedFiles.length === 0) {
@@ -106,10 +109,12 @@ export default function AddWorkForm({
     const cover = uploadedFiles[coverIndex] || uploadedFiles[0];
 
     try {
+      requestIdRef.current ??= crypto.randomUUID();
       const res = await fetch("/api/works", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          requestId: requestIdRef.current,
           title: cleanTitle,
           description: cleanDescription,
           tags: tags.split(",").map((item) => item.trim()).filter(Boolean),
@@ -138,6 +143,7 @@ export default function AddWorkForm({
 
       showMsg("作品已发布", true);
       setFormState(createEmptyWorkFormState());
+      requestIdRef.current = null;
       onDone();
     } catch {
       showMsg("发布失败，请检查网络后重试", false);
@@ -147,27 +153,29 @@ export default function AddWorkForm({
   };
 
   return (
-    <div className="glass space-y-5 rounded-[28px] p-5 md:p-7">
+    <fieldset disabled={submitting} aria-busy={submitting} className="glass min-w-0 space-y-5 rounded-[28px] p-5 md:p-7">
       <div>
-        <label htmlFor="add-work-files" className="block text-sm text-text-muted mb-1">
+        <label id="add-work-files-label" htmlFor="add-work-files" className="block text-sm text-text-muted mb-1">
           图片（可多选，{UPLOAD_LIMIT_HINT}）
         </label>
+        <input
+          id="add-work-files"
+          aria-labelledby="add-work-files-label"
+          type="file"
+          accept="image/*,video/*"
+          disabled={uploading}
+          multiple
+          onChange={handleUpload}
+          className="peer sr-only"
+        />
         {uploading ? (
           <UploadProgressBar label="上传中" doneCount={doneCount} totalCount={totalCount} doneBytes={doneBytes} totalBytes={totalBytes} />
         ) : (
-          <label htmlFor="add-work-files" className="block cursor-pointer rounded-[24px] border-2 border-dashed border-border/70 px-6 py-10 text-center text-sm text-text-muted transition-colors hover:border-accent/50 hover:text-text">
+          <label htmlFor="add-work-files" className="block cursor-pointer rounded-[24px] border-2 border-dashed border-border/70 px-6 py-10 text-center text-sm text-text-muted transition-colors hover:border-accent/50 hover:text-text peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">
             点击选择图片（可多选）
           </label>
         )}
-        <input
-          id="add-work-files"
-          type="file"
-          accept="image/*,video/*"
-          multiple
-          onChange={handleUpload}
-          className="hidden"
-        />
-        <UploadFailureList failures={failures} onRetry={retryFailure} onDismiss={dismissFailure} />
+        <UploadFailureList failures={failures} onRetry={retryFailure} onDismiss={dismissFailure} retryDisabled={uploading} />
         <div className="mt-4">
           <label htmlFor="add-work-size-weight" className="block text-sm text-text-muted mb-1">
             展示权重 {sizeWeight.toFixed(1)}（0.5=紧凑 1.0=默认 2.0=大）
@@ -195,6 +203,7 @@ export default function AddWorkForm({
               }))}
               coverIndex={coverIndex}
               previewIndex={previewIndex}
+              disabled={submitting}
               onPreview={setPreviewIndex}
               onCover={(index) => updateForm({ coverIndex: index })}
               onRemove={(index) => {
@@ -212,7 +221,7 @@ export default function AddWorkForm({
       </div>
 
       <div>
-        <label htmlFor="add-work-title" className="block text-sm text-text-muted mb-1">标题（批量上传时自动编号）</label>
+        <label htmlFor="add-work-title" className="block text-sm text-text-muted mb-1">标题</label>
         <input
           id="add-work-title"
           value={title}
@@ -270,7 +279,7 @@ export default function AddWorkForm({
         />
       </div>
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={createWork}
           disabled={submitting || uploading || uploadedFiles.length === 0}
@@ -292,6 +301,6 @@ export default function AddWorkForm({
           </>
         )}
       </div>
-    </div>
+    </fieldset>
   );
 }

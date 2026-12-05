@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
+import { createHash } from "node:crypto";
 import { createId } from "@paralleldrive/cuid2";
 import { z } from "zod";
 import db, { tagsToString } from "@/lib/db";
@@ -32,6 +33,7 @@ const imageSchema = z.object({
 });
 
 const workSchema = z.object({
+  requestId: z.uuid().optional(),
   title: titleField,
   description: descriptionField,
   tags: tagListField.default([]),
@@ -81,7 +83,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { title, description, tags, software, imageUrl, thumbUrl, pinned, sortOrder, workDate, imageSize, sizeWeight } = parsed.data;
-    const id = createId();
+    const { requestId } = parsed.data;
+    const id = requestId ? createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex").slice(0, 24) : createId();
     const images: PreparedWorkImage[] = (parsed.data.images ?? []).map((image, index) => ({
       id: createId(),
       imageUrl: image.imageUrl,
@@ -96,10 +99,12 @@ export async function POST(req: NextRequest) {
     }
 
     const transaction = await db.transaction("write");
+    let created = false;
     try {
-      await transaction.execute({
+      const insert = await transaction.execute({
         sql: `INSERT INTO works (id, title, description, tags, software, image_url, thumb_url, pinned, sort_order, work_date, image_size, size_weight)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO NOTHING`,
         args: [
           id,
           title,
@@ -115,7 +120,9 @@ export async function POST(req: NextRequest) {
           sizeWeight,
         ],
       });
-      if (images.length > 0) {
+      created = insert.rowsAffected === 1;
+      if (!created && !requestId) throw new Error("Generated duplicate work ID");
+      if (created && images.length > 0) {
         await replaceWorkImagesInTransaction(transaction, id, images);
       }
       await transaction.commit();
@@ -126,14 +133,16 @@ export async function POST(req: NextRequest) {
       if (!transaction.closed) transaction.close();
     }
 
-    reportMetric({ scope: "audit.work.create", value: 1, path: req.nextUrl.pathname, meta: { id } });
-    await writeAuditLog(req, "work.create", { id, title });
+    if (created) {
+      reportMetric({ scope: "audit.work.create", value: 1, path: req.nextUrl.pathname, meta: { id } });
+      await writeAuditLog(req, "work.create", { id, title });
+    }
     revalidatePath("/");
     revalidatePath("/sitemap.xml");
     revalidatePath(`/work/${id}`);
-    revalidateTag("works", "max");
-    revalidateTag(`work:${id}`, "max");
-    return ok({ id }, 201, "Created");
+    revalidateTag("works", { expire: 0 });
+    revalidateTag(`work:${id}`, { expire: 0 });
+    return created ? ok({ id }, 201, "Created") : ok({ id });
   } catch (error) {
     reportApiError({
       scope: "works.create.exception",

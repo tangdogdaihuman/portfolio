@@ -1,15 +1,16 @@
-import nodemailer from "nodemailer";
+import { createTransport, type SendMailOptions } from "nodemailer";
 
 const ALLOWED_EMAIL = "1193662756@qq.com";
 
 // QQ SMTP 真实 IP（绕过被污染的 DNS），按优先级排列
 const QQ_SMTP_IPS = ["120.232.69.34", "120.233.18.201"];
 
-function createTransport(host: string, port: number): nodemailer.Transporter {
-  return nodemailer.createTransport({
+function createSmtpTransport(host: string, port: number) {
+  return createTransport({
     host,
     port,
     secure: port === 465,
+    requireTLS: port !== 465,
     tls: {
       servername: "smtp.qq.com",
     },
@@ -20,7 +21,7 @@ function createTransport(host: string, port: number): nodemailer.Transporter {
   });
 }
 
-async function trySendMail(mailOptions: nodemailer.SendMailOptions): Promise<boolean> {
+async function trySendMail(mailOptions: SendMailOptions): Promise<boolean> {
   const port = Number(process.env.EMAIL_PORT) || 587;
 
   // Respect EMAIL_HOST if configured; fall back to hardcoded IPs (DNS pollution workaround)
@@ -30,7 +31,7 @@ async function trySendMail(mailOptions: nodemailer.SendMailOptions): Promise<boo
 
   for (const host of hosts) {
     try {
-      const t = createTransport(host, port);
+      const t = createSmtpTransport(host, port);
       await t.sendMail(mailOptions);
       return true;
     } catch (err) {

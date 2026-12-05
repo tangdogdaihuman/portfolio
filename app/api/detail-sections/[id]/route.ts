@@ -11,6 +11,7 @@ const updateSchema = z.object({
   title: z.string().optional(),
   content: z.string().optional(),
   sortOrder: z.number().int().nonnegative().optional(),
+  expected: z.object({ title: z.string(), content: z.string() }).optional(),
 });
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -39,13 +40,29 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return ok({ updated: true });
   }
 
+  const { expected, title, content, sortOrder } = parsed.data;
   sets.push("updated_at = datetime('now')");
   args.push(id);
-  const result = await db.execute({ sql: `UPDATE detail_sections SET ${sets.join(", ")} WHERE id = ?`, args });
-  if (result.rowsAffected === 0) return fail("NOT_FOUND", "Detail section not found", 404);
+  if (expected) args.push(expected.title, expected.content);
+  const result = await db.execute({
+    sql: `UPDATE detail_sections SET ${sets.join(", ")} WHERE id = ?${expected ? " AND title = ? AND content = ?" : ""}`,
+    args,
+  });
+  if (result.rowsAffected === 0) {
+    const current = await db.execute({
+      sql: "SELECT title, content, sort_order FROM detail_sections WHERE id = ?",
+      args: [id],
+    });
+    const row = current.rows[0];
+    if (!row) return fail("NOT_FOUND", "Detail section not found", 404);
+    if ((title !== undefined && row.title !== title) || (content !== undefined && row.content !== content)
+      || (sortOrder !== undefined && row.sort_order !== sortOrder)) {
+      return fail("CONFLICT", "Detail section changed after it was loaded", 409);
+    }
+  }
 
   revalidatePath("/");
-  revalidateTag("detail-sections", "max");
+  revalidateTag("detail-sections", { expire: 0 });
   return ok({ updated: true });
 }
 
@@ -60,7 +77,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const result = await db.execute({ sql: "DELETE FROM detail_sections WHERE id = ?", args: [id] });
   if (result.rowsAffected === 0) return fail("NOT_FOUND", "Detail section not found", 404);
   revalidatePath("/");
-  revalidateTag("detail-sections", "max");
+  revalidateTag("detail-sections", { expire: 0 });
   return ok({ deleted: true });
 }
 

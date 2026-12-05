@@ -2,6 +2,16 @@ import db from "@/lib/db";
 
 type Bucket = { count: number; resetAt: number };
 
+const INCREMENT_BUCKET = `
+  local count = redis.call('INCR', KEYS[1])
+  local ttl = redis.call('PTTL', KEYS[1])
+  if ttl < 0 then
+    redis.call('PEXPIRE', KEYS[1], ARGV[1])
+    ttl = tonumber(ARGV[1])
+  end
+  return { count, ttl }
+`;
+
 export interface RateLimitStore {
   increment(key: string, windowMs: number, now: number): Promise<Bucket>;
 }
@@ -22,39 +32,27 @@ class DbRateLimitStore implements RateLimitStore {
   }
 }
 
-class UpstashRateLimitStore implements RateLimitStore {
+export class UpstashRateLimitStore implements RateLimitStore {
   constructor(private readonly baseUrl: string, private readonly token: string) {}
 
-  private async call(path: string): Promise<unknown> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+  async increment(key: string, windowMs: number, now: number): Promise<Bucket> {
+    const res = await fetch(this.baseUrl, {
       method: "POST",
-      headers: { Authorization: `Bearer ${this.token}` },
+      headers: {
+        Authorization: `Bearer ${this.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(["EVAL", INCREMENT_BUCKET, 1, key, windowMs]),
       cache: "no-store",
     });
     if (!res.ok) throw new Error(`Upstash request failed: ${res.status}`);
-    const json = await res.json();
-    return json.result;
-  }
-
-  async increment(key: string, windowMs: number, now: number): Promise<Bucket> {
-    const encoded = encodeURIComponent(key);
-    const nextCount = Number(await this.call(`/incr/${encoded}`));
-    if (!Number.isFinite(nextCount) || nextCount <= 0) {
-      throw new Error("Invalid Upstash INCR response");
+    const { result } = await res.json();
+    if (!Array.isArray(result) || result.length !== 2) throw new Error("Invalid Upstash bucket response");
+    const [count, ttl] = result;
+    if (!Number.isSafeInteger(count) || count <= 0 || !Number.isSafeInteger(ttl) || ttl < 0) {
+      throw new Error("Invalid Upstash bucket state");
     }
-
-    if (nextCount === 1) {
-      await this.call(`/pexpire/${encoded}/${windowMs}`);
-      return { count: 1, resetAt: now + windowMs };
-    }
-
-    const ttl = Number(await this.call(`/pttl/${encoded}`));
-    if (!Number.isFinite(ttl) || ttl <= 0) {
-      await this.call(`/pexpire/${encoded}/${windowMs}`);
-      return { count: nextCount, resetAt: now + windowMs };
-    }
-
-    return { count: nextCount, resetAt: now + ttl };
+    return { count, resetAt: now + ttl };
   }
 }
 

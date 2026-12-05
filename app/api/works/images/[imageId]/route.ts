@@ -104,8 +104,8 @@ export async function DELETE(
   revalidatePath("/");
   revalidatePath("/sitemap.xml");
   revalidatePath(`/work/${workId}`);
-  revalidateTag("works", "max");
-  revalidateTag(`work:${workId}`, "max");
+  revalidateTag("works", { expire: 0 });
+  revalidateTag(`work:${workId}`, { expire: 0 });
   return ok({ deleted: true });
 }
 

@@ -11,8 +11,10 @@
 
 ## 本地开发
 
+需要 Node.js 20.9 或更新版本。
+
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -82,6 +84,8 @@ HTTP 冒烟检查：
 Playwright 交互测试（自动起本地 Next 服务 + 本地临时 SQLite）：
 
 覆盖首页筛选/排序、详情页灯箱、后台 CRUD/排序/并发冲突、上传策略、主题与光标等。
+
+默认测试端口为 `3000`。若端口已被其他项目使用，可通过 `PLAYWRIGHT_PORT` 选择空闲端口。
 
 ## 清理重试队列
 

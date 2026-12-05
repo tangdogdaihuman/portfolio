@@ -5,21 +5,7 @@ import { fail } from "@/lib/api-response";
 import { reportApiError } from "@/lib/monitoring";
 
 const WRITE_METHODS = new Set(["POST", "PUT", "DELETE", "PATCH"]);
-const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1"]);
-
-function hostnameFromHost(host: string): string {
-  const value = host.trim().toLowerCase();
-  if (value.startsWith("[")) {
-    const end = value.indexOf("]");
-    return end > 0 ? value.slice(1, end) : value;
-  }
-  if (value.includes("::")) return value;
-  return value.split(":")[0];
-}
-
-function isLoopbackHost(host: string): boolean {
-  return LOOPBACK_HOSTNAMES.has(hostnameFromHost(host));
-}
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export function requireSameOrigin(req: NextRequest): NextResponse | null {
   const origin = req.headers.get("origin");
@@ -30,18 +16,22 @@ export function requireSameOrigin(req: NextRequest): NextResponse | null {
     return null;
   }
 
-  let originHost = "";
   try {
-    originHost = new URL(origin).host;
+    const requestUrl = new URL(req.url);
+    const originUrl = new URL(origin);
+    const host = req.headers.get("host") || requestUrl.host;
+    const requestOrigin = new URL(`${requestUrl.protocol}//${host}`);
+
+    if (originUrl.protocol === requestOrigin.protocol && originUrl.port === requestOrigin.port) {
+      if (originUrl.hostname === requestOrigin.hostname) return null;
+      if (
+        process.env.NODE_ENV !== "production" &&
+        LOOPBACK_HOSTNAMES.has(originUrl.hostname) &&
+        LOOPBACK_HOSTNAMES.has(requestOrigin.hostname)
+      ) return null;
+    }
   } catch {
     return fail("FORBIDDEN", "Origin mismatch", 403);
-  }
-
-  const host = req.headers.get("host") || new URL(req.url).host;
-  if (hostnameFromHost(originHost) === hostnameFromHost(host)) return null;
-
-  if (process.env.NODE_ENV !== "production" && isLoopbackHost(originHost) && isLoopbackHost(host)) {
-    return null;
   }
 
   return fail("FORBIDDEN", "Origin mismatch", 403);

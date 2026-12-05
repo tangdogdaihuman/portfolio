@@ -24,14 +24,22 @@ export default function SmoothScroll() {
     raf = requestAnimationFrame(loop);
 
     const onAnchorClick = (event: MouseEvent) => {
-      const anchor = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#"]');
-      if (!anchor) return;
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+      if (!anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download")) return;
       const hash = anchor.getAttribute("href");
       if (!hash || hash === "#") return;
-      const target = document.querySelector(hash);
+      let target: HTMLElement | null;
+      try {
+        target = document.getElementById(decodeURIComponent(hash.slice(1)));
+      } catch {
+        return;
+      }
       if (!target) return;
       event.preventDefault();
-      lenis.scrollTo(target as HTMLElement, { offset: -72, duration: 1.4 });
+      if (window.location.hash !== hash) window.history.pushState(null, "", hash);
+      target.focus({ preventScroll: true });
+      lenis.scrollTo(target, { offset: -72, duration: 1.4 });
     };
     document.addEventListener("click", onAnchorClick);
 

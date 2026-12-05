@@ -57,7 +57,7 @@ export async function PUT(req: NextRequest) {
   });
 
   revalidatePath("/");
-  revalidateTag("intro", "max");
+  revalidateTag("intro", { expire: 0 });
   return ok({ updated: true });
 }
 

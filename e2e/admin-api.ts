@@ -1,6 +1,7 @@
 import { expect, request } from "@playwright/test";
 
 export const ADMIN_SECRET = process.env.ADMIN_SECRET_KEY || "e2e-admin-secret";
+export const E2E_DATABASE_URL = process.env.PLAYWRIGHT_DATABASE_URL ?? "file:./e2e.db";
 
 export function toAdminBaseURL(baseURL: string) {
   return baseURL.replace("127.0.0.1", "localhost");

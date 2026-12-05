@@ -14,12 +14,12 @@ export default function StoragePanel({
   onMaintenance,
   maintenanceRunning,
 }: {
-  works: Work[];
+  works: Work[] | null;
   onMaintenance: () => void;
   maintenanceRunning: boolean;
 }) {
   const getSize = (work: Work) => work.total_size || work.image_size || 0;
-  const totalBytes = works.reduce((sum, w) => sum + getSize(w), 0);
+  const totalBytes = works?.reduce((sum, w) => sum + getSize(w), 0) ?? 0;
   const maxGB = 10;
   const usedGB = totalBytes / (1024 * 1024 * 1024);
   const pct = Math.min((usedGB / maxGB) * 100, 100);
@@ -46,7 +46,7 @@ export default function StoragePanel({
         </div>
       </div>
 
-      <div className="glass-strong rounded-[28px] p-6 md:p-7 mb-6">
+      {works && <div className="glass-strong rounded-[28px] p-6 md:p-7 mb-6">
         <div className="flex items-end justify-between mb-4">
           <div>
             <p className="text-2xl font-display text-text">{formatSize(totalBytes)}</p>
@@ -66,9 +66,9 @@ export default function StoragePanel({
           />
         </div>
         <p className="text-xs text-text-muted mt-2">{pct.toFixed(1)}% 已使用</p>
-      </div>
+      </div>}
 
-      <div className="space-y-3">
+      {works && <div className="space-y-3">
         <p className="text-sm text-text-muted mb-4">各作品占用</p>
         {works
           .filter((w) => getSize(w) > 0)
@@ -96,7 +96,7 @@ export default function StoragePanel({
         {works.every((work) => getSize(work) === 0) && (
           <p className="text-text-muted text-sm">暂无数据，上传作品后显示</p>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

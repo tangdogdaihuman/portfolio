@@ -1,6 +1,5 @@
 import { NextRequest } from "next/server";
-import { createId } from "@paralleldrive/cuid2";
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { requireSameOrigin } from "@/lib/api-security";
 import { requireAuth } from "@/lib/auth";
 import { generateThumbnail } from "@/lib/image";
@@ -10,9 +9,7 @@ import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { getIdempotencyStore } from "@/lib/idempotency-store";
 import { fail, ok } from "@/lib/api-response";
 import { readJsonBody } from "@/lib/request-body";
-import { formatBytes, MAX_IMAGE_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_BYTES } from "@/lib/upload-policy";
-
-const VIDEO_KEY_PATTERN = /^originals\/.+\.(mp4|webm|mov|avi|mkv)$/i;
+import { formatBytes, getUploadThumbnailKey, MAX_IMAGE_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_BYTES } from "@/lib/upload-policy";
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,7 +27,8 @@ export async function POST(req: NextRequest) {
     const input = body.data as Record<string, unknown>;
     const originalKey = input.originalKey;
     const requestId = typeof input.requestId === "string" ? input.requestId : "";
-    if (typeof originalKey !== "string" || !originalKey.startsWith("originals/")) {
+    const thumbKey = typeof originalKey === "string" ? getUploadThumbnailKey(originalKey) : null;
+    if (typeof originalKey !== "string" || !thumbKey) {
       reportMetric({ scope: "upload.process.invalid_key", value: 1, path: req.nextUrl.pathname });
       return fail("BAD_REQUEST", "Invalid originalKey", 400);
     }
@@ -45,7 +43,7 @@ export async function POST(req: NextRequest) {
       return ok({ imageUrl: cached.imageUrl, thumbUrl: cached.thumbUrl });
     }
 
-    if (VIDEO_KEY_PATTERN.test(originalKey)) {
+    if (thumbKey === originalKey) {
       const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: originalKey }));
       const size = Number(head.ContentLength ?? 0);
       if (size <= 0 || size > MAX_VIDEO_UPLOAD_BYTES) {
@@ -81,18 +79,20 @@ export async function POST(req: NextRequest) {
     }
 
     const thumbnail = await generateThumbnail(originalBuffer);
-    const thumbId = createId();
-    const thumbKey = `thumbnails/${thumbId}.webp`;
-
-    await r2.send(
-      new PutObjectCommand({
-        Bucket: R2_BUCKET,
-        Key: thumbKey,
-        Body: thumbnail,
-        ContentType: "image/webp",
-        CacheControl: IMMUTABLE_CACHE_CONTROL,
-      })
-    );
+    try {
+      await r2.send(
+        new PutObjectCommand({
+          Bucket: R2_BUCKET,
+          Key: thumbKey,
+          Body: thumbnail,
+          ContentType: "image/webp",
+          CacheControl: IMMUTABLE_CACHE_CONTROL,
+          IfNoneMatch: "*",
+        })
+      );
+    } catch (error) {
+      if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 412) throw error;
+    }
 
     const payload = {
       imageUrl: publicUrl(originalKey),

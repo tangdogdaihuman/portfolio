@@ -171,6 +171,8 @@ function LoginForm() {
               <p className="meta-label mb-3">打开 Authenticator 查看当前口令</p>
               <input
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
                 value={token}
                 onChange={(e) => setToken(e.target.value.replace(/\D/g, "").slice(0, 6))}
                 placeholder="6 位动态口令"
@@ -186,6 +188,8 @@ function LoginForm() {
               <div className="flex gap-2.5">
                 <input
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   value={code}
                   onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                   placeholder="6 位验证码"
@@ -210,6 +214,7 @@ function LoginForm() {
               <p className="meta-label mb-3">使用管理员密钥登录</p>
               <input
                 type="password"
+                autoComplete="current-password"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 placeholder="请输入密钥"
@@ -222,7 +227,7 @@ function LoginForm() {
         </m.div>
 
         {error && (
-          <p className="rounded-2xl border border-red-400/25 bg-red-400/10 px-4 py-2.5 text-xs text-red-300">
+          <p role="alert" className="rounded-2xl border border-red-400/25 bg-red-400/10 px-4 py-2.5 text-xs text-red-300">
             {error}
           </p>
         )}

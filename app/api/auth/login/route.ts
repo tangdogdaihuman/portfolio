@@ -10,6 +10,9 @@ import { writeAuditLog } from "@/lib/audit-log";
 import { fail, ok } from "@/lib/api-response";
 
 export async function POST(req: NextRequest) {
+  const blockedOrigin = requireSameOrigin(req);
+  if (blockedOrigin) return blockedOrigin;
+
   let body: unknown;
   try {
     body = await req.json();
@@ -17,14 +20,21 @@ export async function POST(req: NextRequest) {
     reportMetric({ scope: "auth.login.invalid_body", value: 1, path: req.nextUrl.pathname });
     return fail("BAD_REQUEST", "Invalid body", 400);
   }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    reportMetric({ scope: "auth.login.invalid_body", value: 1, path: req.nextUrl.pathname });
+    return fail("BAD_REQUEST", "Invalid body", 400);
+  }
 
   try {
-    const blockedOrigin = requireSameOrigin(req);
-    if (blockedOrigin) return blockedOrigin;
+    const secret = process.env.ADMIN_SECRET_KEY;
+    if (!secret) {
+      reportApiError({ scope: "auth.login.config", message: "ADMIN_SECRET_KEY missing", path: req.nextUrl.pathname });
+      return fail("SERVER_ERROR", "Server not configured", 500);
+    }
 
     const configuredLoginRateLimit = Number(process.env.ADMIN_LOGIN_RATE_LIMIT || 10);
-    const loginRateLimit = Number.isFinite(configuredLoginRateLimit) && configuredLoginRateLimit > 0
-      ? Math.floor(configuredLoginRateLimit)
+    const loginRateLimit = Number.isSafeInteger(configuredLoginRateLimit) && configuredLoginRateLimit > 0
+      ? configuredLoginRateLimit
       : 10;
     const limited = await rateLimit(req, "admin-login", loginRateLimit, 5 * 60 * 1000, "global");
     if (limited) {
@@ -45,7 +55,7 @@ export async function POST(req: NextRequest) {
         reportMetric({ scope: "auth.login.invalid_totp", value: 1, path: req.nextUrl.pathname });
         return fail("UNAUTHORIZED", "动态口令错误", 401);
       }
-      await setAuthCookie();
+      await setAuthCookie(secret);
       reportMetric({ scope: "auth.login.totp_success", value: 1, path: req.nextUrl.pathname });
       void writeAuditLog(req, "auth.login.totp_success");
       return ok({ loggedIn: true });
@@ -60,7 +70,7 @@ export async function POST(req: NextRequest) {
         return fail("UNAUTHORIZED", "验证码错误或已过期", 401);
       }
 
-      await setAuthCookie();
+      await setAuthCookie(secret);
       reportMetric({ scope: "auth.login.code_success", value: 1, path: req.nextUrl.pathname });
       void writeAuditLog(req, "auth.login.code_success");
       return ok({ loggedIn: true });
@@ -68,11 +78,6 @@ export async function POST(req: NextRequest) {
 
     // --- 方式三：管理员密钥 ---
     const key = payload.key;
-    const secret = process.env.ADMIN_SECRET_KEY;
-    if (!secret) {
-      reportApiError({ scope: "auth.login.config", message: "ADMIN_SECRET_KEY missing", path: req.nextUrl.pathname });
-      return fail("SERVER_ERROR", "Server not configured", 500);
-    }
     if (!key || typeof key !== "string") {
       reportMetric({ scope: "auth.login.invalid_payload", value: 1, path: req.nextUrl.pathname });
       return fail("UNAUTHORIZED", "请输入密钥或验证码", 401);
@@ -85,7 +90,7 @@ export async function POST(req: NextRequest) {
       return fail("UNAUTHORIZED", "密钥错误", 401);
     }
 
-    await setAuthCookie();
+    await setAuthCookie(secret);
     reportMetric({ scope: "auth.login.success", value: 1, path: req.nextUrl.pathname });
     void writeAuditLog(req, "auth.login.success");
     return ok({ loggedIn: true });

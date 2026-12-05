@@ -43,8 +43,7 @@ export function verifyToken(token: string, secret: string): boolean {
   }
 }
 
-export async function setAuthCookie() {
-  const secret = process.env.ADMIN_SECRET_KEY!;
+export async function setAuthCookie(secret: string) {
   const token = signToken(secret);
   const jar = await cookies();
   jar.set(COOKIE_NAME, token, {
@@ -58,8 +57,8 @@ export async function setAuthCookie() {
 
 export async function verifyAuthRequest(req: NextRequest): Promise<boolean> {
   const token = req.cookies.get(COOKIE_NAME);
-  if (!token) return false;
-  return verifyToken(token.value, process.env.ADMIN_SECRET_KEY!);
+  const secret = process.env.ADMIN_SECRET_KEY;
+  return Boolean(token && secret && verifyToken(token.value, secret));
 }
 
 export async function requireAuth(req: NextRequest): Promise<NextResponse | null> {

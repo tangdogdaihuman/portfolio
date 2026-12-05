@@ -27,8 +27,8 @@ npm run test:smoke:prod  # 对线上 tangzihang.top 跑冒烟（SMOKE_ALLOW_WRIT
 - 验证顺序：`lint` → `typecheck` → `test:schema` → `build` → `test:e2e`（CI 执行的顺序）。
 - `db:push` 用 `.env.local` 直连 Turso；实际线上 db.ts 首次访问时自动迁移，通常不需要手动跑。
 - 单跑测试：`npx playwright test e2e/portfolio.spec.ts` 跑单个文件；`npm run test:e2e -- -g "用例名"` 按名过滤；`SMOKE_BASE_URL=http://localhost:3000 npm run test:smoke` 指定 smoke 目标。
-- e2e 基建：`playwright.config.ts` 自动起 dev server（127.0.0.1:3000），注入临时 `file:./e2e.db` SQLite + 假 R2 环境变量；`fullyParallel: false`；共享 helper 在 `e2e/admin-api.ts`；12 个 spec（portfolio / home-gallery / home-redesign / r2-delete / upload-policy / audit-regressions / theme-toggle / desktop-cursor / admin-input-cursor / mobile-hero-effects / work-form-state / smoke-settings.spec.js）。
-- 端口冲突：dev 与 e2e 固定 3000 端口，与本机 UE MCP（localhost:3000）冲突；UE 编辑器开着时手动起 dev 用 `npx next dev -p 3001`，跑 e2e 前先确认 3000 空闲。
+- `playwright.config.ts` 自动启动开发服务器，每轮分配独立的本地 SQLite 和 R2 测试参数。用例串行执行，共享助手在 `e2e/admin-api.ts`。
+- Playwright 默认使用 `3000`。与本机 UE MCP 或其他项目冲突时，先核对空闲端口，再用 `PLAYWRIGHT_PORT` 设置测试端口，或用 `npx next dev -p <port>` 指定开发服务器端口。
 
 ## 数据与迁移
 - `lib/db.ts` 的 `db` 是 `Proxy`；首次 DB 访问自动 `runMigrations()`。
@@ -47,7 +47,7 @@ npm run test:smoke:prod  # 对线上 tangzihang.top 跑冒烟（SMOKE_ALLOW_WRIT
 - 上传限制：图片 50MB / 视频 500MB，定义在 `lib/upload-policy.ts`（e2e `upload-policy.spec.ts` 有覆盖）。
 - 面向 Vercel/R2；不要引入本地文件持久化，服务端不依赖可写磁盘。
 - `Sharp`、`@libsql/client`、R2/S3、`crypto` 只能留在服务端文件，不能混进 `'use client'`。
-- **R2 删除是异步的**：删除作品/图片时在事务内调用 `enqueueR2DeleteInTransaction()` 写入 `r2_delete_jobs` 表；`processR2DeleteJobs()` 由后台维护接口 `/api/maintenance`（「立即清理」或打开后台时每小时自动补一次）和 cron（`/api/cron/r2-delete`）按退避重试处理，也在多个写路由内联同步调用做 opportunistic 清理。`enqueueR2Delete()` 由 `/api/upload/cleanup` 与整批被拒的上传载荷调用；删除前一定先用 `findReferencedUrls()` 复核库内引用，所以整批 URL 可以安全入队。
+- **R2 删除是异步的**。删除作品或图片时，事务内调用 `enqueueR2DeleteInTransaction()` 写入 `r2_delete_jobs`。`processR2DeleteJobs()` 由后台维护接口 `/api/maintenance`、定时接口 `/api/cron/r2-delete` 和部分写路由处理，失败后按退避时间重试。`/api/upload/cleanup` 和被拒的上传载荷调用 `enqueueR2Delete()`。每次删除前先按完整 R2 对象键复核库内引用。
 - **媒体 URL 只在 `lib/media-url.ts` 一处解释**：`normalizeMediaUrl()` 在 `lib/work-mappers.ts` 的行映射出口把历史 `*.r2.dev` 地址统一成 `R2_PUBLIC_URL` 的域名（库里数据不需要改写）；`mediaUrlToKey()`/`urlToKey()` 按 `originals/`、`thumbnails/` 前缀 + 自有域名解析对象键。新增图片字段务必走 mapper，别在组件里自己拼域名；判定"自有域名"时记得把 `R2_PUBLIC_URL` 本身算进去，否则删除会被静默跳过。
 - **上传对象必须带 `CacheControl: IMMUTABLE_CACHE_CONTROL`**（`public, max-age=31536000, immutable`）：对象键是一次性 cuid 永不覆写；没有这个头，Cloudflare 对 R2 自定义域名不会做边缘缓存（实测一直 `cf-cache-status: DYNAMIC`）。另需在 Cloudflare **zone 的 Cache Rules** 里建规则开启边缘缓存（R2 面板里没有缓存开关）：匹配 Hostname equals `cdn.tangzihang.top`（只圈图片子域，主站 HTML 由 Vercel ISR 自管），Then 设 Cache eligibility = Eligible for cache、Edge TTL = Override origin 30 天（存量对象没有 Cache-Control 头，靠 override 才能命中）。
 - **作品至少保留一张图片**：`DELETE /api/works/images/[imageId]` 在事务内先 `COUNT(*)`，删到最后一张返回 409。不要退回成"删除后把 `works.image_url` 写成空串"——空串能过 NOT NULL，会让首页与 OG 变成空封面，而后台没有补图入口。
@@ -105,10 +105,18 @@ npm run test:smoke:prod  # 对线上 tangzihang.top 跑冒烟（SMOKE_ALLOW_WRIT
 
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

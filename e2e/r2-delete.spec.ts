@@ -2,10 +2,10 @@ import { expect, test } from "@playwright/test";
 import { createClient } from "@libsql/client";
 import { enqueueR2DeleteInTransaction } from "../lib/r2-delete-jobs";
 import { deleteR2Keys } from "../lib/r2";
-import { newAdminApi } from "./admin-api";
+import { E2E_DATABASE_URL, newAdminApi } from "./admin-api";
 
 async function clearR2DeleteJobs() {
-  const client = createClient({ url: "file:./e2e.db" });
+  const client = createClient({ url: E2E_DATABASE_URL });
   try {
     await client.execute("DELETE FROM r2_delete_jobs");
   } finally {
