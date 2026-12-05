@@ -83,6 +83,7 @@ test("CSP connect-src 允许 R2 直传域", async ({ request }) => {
   const csp = response.headers()["content-security-policy"] || "";
   const connectSrc = csp.split(";").find((directive) => directive.trim().startsWith("connect-src")) || "";
   expect(connectSrc).toContain("https://local.r2.cloudflarestorage.com");
+  expect(connectSrc).toContain("https://local.local.r2.cloudflarestorage.com");
 });
 
 test("非法图片替换请求返回 400 且不改动现有图片", async ({ baseURL }) => {

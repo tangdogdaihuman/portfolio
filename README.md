@@ -7,7 +7,7 @@
 - Next.js 16 + React 19 + TypeScript strict
 - Tailwind CSS v4 + Framer Motion
 - Turso (`@libsql/client`)
-- Cloudflare R2（原图 + 缩略图）
+- Cloudflare R2（原图、缩略图和 PDF）
 
 ## 本地开发
 
@@ -86,6 +86,10 @@ Playwright 交互测试（自动起本地 Next 服务 + 本地临时 SQLite）�
 覆盖首页筛选/排序、详情页灯箱、后台 CRUD/排序/并发冲突、上传策略、主题与光标等。
 
 默认测试端口为 `3000`。若端口已被其他项目使用，可通过 `PLAYWRIGHT_PORT` 选择空闲端口。
+
+## 更新简历和作品集 PDF
+
+在管理后台打开「下载资料」，选择对应 PDF 后点击更新。每份文件最多 50 MiB。浏览器将文件直传 R2，后台校验通过后才更新首页的下载目标。首次从后台发布前，首页提供仓库 `public/` 中的对应 PDF。
 
 ## 清理重试队列
 

@@ -4,9 +4,14 @@ const buildTime = new Date().toLocaleString("zh-CN", { timeZone: "Asia/Shanghai"
 
 const isDev = process.env.NODE_ENV !== "production";
 
-const r2UploadOrigin = process.env.R2_ACCOUNT_ID
-  ? `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`
-  : "";
+const r2UploadOrigins = [];
+if (process.env.R2_ACCOUNT_ID) {
+  const accountHost = `${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+  r2UploadOrigins.push(`https://${accountHost}`);
+  if (process.env.R2_BUCKET_NAME) {
+    r2UploadOrigins.push(`https://${process.env.R2_BUCKET_NAME}.${accountHost}`);
+  }
+}
 
 const csp = [
   "default-src 'self'",
@@ -15,7 +20,7 @@ const csp = [
   "font-src 'self' https://fonts.gstatic.com",
   `img-src 'self' data: blob: https:`,
   `media-src 'self' blob: https:`,
-  `connect-src 'self'${r2UploadOrigin ? ` ${r2UploadOrigin}` : ""}`,
+  ["connect-src 'self'", ...r2UploadOrigins].join(" "),
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",

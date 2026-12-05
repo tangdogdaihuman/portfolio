@@ -10,6 +10,7 @@ import { EASE_OUT, SPRING_SOFT } from "@/components/reveal";
 import AddWorkForm from "@/components/admin/add-work-form";
 import ConfirmDialog from "@/components/admin/confirm-dialog";
 import DetailSectionsEditor from "@/components/admin/detail-sections-editor";
+import DocumentDownloadPanel from "@/components/admin/document-download-panel";
 import EditWorkForm from "@/components/admin/edit-work-form";
 import IntroForm from "@/components/admin/intro-form";
 import StoragePanel from "@/components/admin/storage-panel";
@@ -18,7 +19,7 @@ import WorkList from "@/components/admin/work-list";
 import { createEmptyWorkFormState } from "@/components/admin/work-form-state";
 import { loadMotionFeatures } from "@/components/motion-features";
 
-const MAIN_TABS = ["works", "add", "intro", "detail", "visitors", "storage"] as const;
+const MAIN_TABS = ["works", "add", "intro", "detail", "documents", "visitors", "storage"] as const;
 const MAINTENANCE_STORAGE_KEY = "admin:last-maintenance";
 const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -39,6 +40,7 @@ function getTabLabel(tab: MainTab) {
   if (tab === "add") return "新增作品";
   if (tab === "intro") return "个人介绍";
   if (tab === "detail") return "详细介绍";
+  if (tab === "documents") return "下载资料";
   if (tab === "visitors") return "访客";
   return "容量";
 }
@@ -47,6 +49,7 @@ export default function AdminPageClient() {
   const [tab, setTab] = useState<AdminTab>("works");
   const [focusedTab, setFocusedTab] = useState<MainTab>("works");
   const [detailVisited, setDetailVisited] = useState(false);
+  const [documentsVisited, setDocumentsVisited] = useState(false);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const queryTab = new URLSearchParams(window.location.search).get("tab");
@@ -54,6 +57,7 @@ export default function AdminPageClient() {
         setTab(queryTab);
         setFocusedTab(queryTab);
         if (queryTab === "detail") setDetailVisited(true);
+        if (queryTab === "documents") setDocumentsVisited(true);
       }
     });
     return () => cancelAnimationFrame(frame);
@@ -220,6 +224,7 @@ export default function AdminPageClient() {
     setTab(nextTab);
     setFocusedTab(nextTab);
     if (nextTab === "detail") setDetailVisited(true);
+    if (nextTab === "documents") setDocumentsVisited(true);
     window.history.replaceState(null, "", `/admin?tab=${nextTab}`);
   };
 
@@ -481,7 +486,7 @@ export default function AdminPageClient() {
                 onKeyDown={(event) => moveTabFocus(event, item)}
                 onClick={() => setMainTab(item)}
                 data-hover
-                className={`relative min-h-10 rounded-full px-5 text-[0.75rem] tracking-[0.08em] transition-colors duration-300 ${
+                className={`relative min-h-10 rounded-full px-2.5 text-[0.75rem] tracking-[0.08em] transition-colors duration-300 sm:px-5 ${
                   selectedTab === item ? "text-text" : "text-text-muted hover:text-text"
                 }`}
               >
@@ -518,6 +523,9 @@ export default function AdminPageClient() {
         </div>
         <div id="admin-panel-detail" role="tabpanel" aria-labelledby="admin-tab-detail" className="animate-fade-up" hidden={tab !== "detail"}>
           {detailVisited && <DetailSectionsEditor showMsg={showMsg} />}
+        </div>
+        <div id="admin-panel-documents" role="tabpanel" aria-labelledby="admin-tab-documents" className="animate-fade-up" hidden={tab !== "documents"}>
+          {documentsVisited && <DocumentDownloadPanel />}
         </div>
         <div id="admin-panel-add" role="tabpanel" aria-labelledby="admin-tab-add" className="animate-fade-up" hidden={tab !== "add"}>
           {tab === "add" && (

@@ -32,6 +32,12 @@ test("桌面站内导航更新地址并将焦点移到目标区块", async ({ pa
   await expect(page).not.toHaveURL(/#contact$/);
 });
 
+test("联系区下载链接读取后台发布的简历与作品集", async ({ page }) => {
+  await page.goto("/#contact");
+  await expect(page.getByRole("link", { name: "下载简历" })).toHaveAttribute("href", "/api/documents/resume");
+  await expect(page.getByRole("link", { name: "作品集 PDF" })).toHaveAttribute("href", "/api/documents/portfolio");
+});
+
 test("移动端灯箱可通过按钮切换，视频仅显示播放控制", async ({ page, baseURL }) => {
   const api = await newAdminApi(baseURL!);
   let id = "";
