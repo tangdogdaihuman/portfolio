@@ -1,13 +1,19 @@
 import { expect, test } from "@playwright/test";
 import { ADMIN_SECRET } from "./admin-api";
 
+function createGate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 test("后台只有确认更新后才上传 PDF，发布失败保留文件供重试", async ({ page }) => {
   const pdf = Buffer.from("%PDF-1.7\n%%EOF\n");
   const uploadUrl = "https://local.local.r2.cloudflarestorage.com/staged-resume";
   const uploadId = "f9a275ba-e631-4163-8008-88a58a885c67";
   const requests: string[] = [];
-  const uploadGate = Promise.withResolvers<void>();
-  const publishGate = Promise.withResolvers<void>();
+  const uploadGate = createGate();
+  const publishGate = createGate();
   let publishAttempts = 0;
   await page.route("**/api/documents", async (route) => {
     if (route.request().method() === "GET") {
