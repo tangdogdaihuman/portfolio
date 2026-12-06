@@ -9,8 +9,8 @@
   --color-accent-strong: var(--theme-accent-strong);
   --color-on-accent: var(--theme-on-accent);
   --color-border: var(--theme-border);
-  --font-display: var(--font-display-en), "Noto Serif SC", "Songti SC", "SimSun", serif;
-  --font-display-sc: "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --font-display: var(--font-display-en), var(--font-serif-sc-subset), "Noto Serif SC", "Songti SC", "SimSun", serif;
+  --font-display-sc: var(--font-serif-sc-subset), "Noto Serif SC", "Songti SC", "SimSun", serif;
   --font-body: var(--font-inter), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   --font-mono: var(--font-jbmono);
   --animate-fade-up: fade-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;

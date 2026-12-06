@@ -61,6 +61,46 @@ test("移动端灯箱可通过按钮切换，视频仅显示播放控制", async
   }
 });
 
+test("详情页远处图片滑到附近后才请求且可点开", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const fixtureUrl = "https://example.com/gallery-fixture";
+  const images = Array.from({ length: 8 }, (_, index) => ({
+    imageUrl: `${fixtureUrl}/full-${index}.png`,
+    thumbUrl: `${fixtureUrl}/thumb-${index}.png`,
+    mediaType: "image",
+  }));
+  let id = "";
+  try {
+    const work = await createWork(api, images);
+    id = work.id;
+    await page.setViewportSize({ width: 390, height: 844 });
+    const requests: string[] = [];
+    await page.route(`${fixtureUrl}/**`, (route) => {
+      requests.push(route.request().url());
+      return route.fulfill({
+        contentType: "image/svg+xml",
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450"><rect width="800" height="450"/></svg>',
+      });
+    });
+    await page.goto(work.path);
+    const firstImage = page.getByRole("button", { name: /第 1 个媒体/ }).locator("img");
+    const lastTrigger = page.getByRole("button", { name: /第 8 个媒体/ });
+    await expect(firstImage).toHaveJSProperty("naturalWidth", 800);
+    await expect(lastTrigger.locator("img")).toHaveCount(0);
+    expect(requests).not.toContain(images[7].thumbUrl);
+
+    const thumbnailRequest = page.waitForRequest(images[7].thumbUrl);
+    await lastTrigger.scrollIntoViewIfNeeded();
+    await thumbnailRequest;
+    await expect(lastTrigger.locator("img")).toHaveJSProperty("naturalWidth", 800);
+    await lastTrigger.click();
+    await expect(page.getByRole("dialog").locator("[data-gallery-slide='7'] img")).toHaveAttribute("src", images[7].imageUrl);
+  } finally {
+    if (id) await api.delete(`/api/works/${id}`);
+    await api.dispose();
+  }
+});
+
 test("仅含视频的作品分享卡使用有效封面及详情页地址", async ({ page, baseURL }) => {
   const api = await newAdminApi(baseURL!);
   let id = "";

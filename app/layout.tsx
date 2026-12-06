@@ -4,14 +4,18 @@ import "./globals.css";
 import AuroraCanvas from "@/components/aurora-canvas";
 import SmoothScroll from "@/components/smooth-scroll";
 import GlassCursor from "@/components/cursor";
-import DeferredFontStylesheet from "@/components/deferred-font-stylesheet";
-
-const NOTO_SERIF_SC_URL = "https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700;800&display=swap";
 
 const anton = localFont({
   src: "./fonts/anton-latin.woff2",
   variable: "--font-display-en",
   weight: "400",
+});
+
+const notoSerifDisplay = localFont({
+  src: "./fonts/noto-serif-sc-display.woff2",
+  variable: "--font-serif-sc-subset",
+  weight: "400 800",
+  adjustFontFallback: false,
 });
 
 const spaceGrotesk = localFont({
@@ -66,16 +70,10 @@ export default function RootLayout({
 }) {
   const imageOrigin = getImageOrigin();
   return (
-    <html lang="zh-CN" className={`${anton.variable} ${spaceGrotesk.variable} ${jbMono.variable}`} suppressHydrationWarning>
+    <html lang="zh-CN" className={`${anton.variable} ${notoSerifDisplay.variable} ${spaceGrotesk.variable} ${jbMono.variable}`} suppressHydrationWarning>
       <head>
         <meta name="color-scheme" content="light dark" />
         <meta name="nightmode" content="disable" />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link rel="preload" as="style" href={NOTO_SERIF_SC_URL} />
-        <noscript>
-          <link rel="stylesheet" href={NOTO_SERIF_SC_URL} />
-        </noscript>
         {imageOrigin && (
           <>
             <link rel="preconnect" href={imageOrigin} crossOrigin="anonymous" />
@@ -89,7 +87,6 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-bg text-text antialiased">
-        <DeferredFontStylesheet href={NOTO_SERIF_SC_URL} />
         <AuroraCanvas />
         <SmoothScroll />
         <GlassCursor />

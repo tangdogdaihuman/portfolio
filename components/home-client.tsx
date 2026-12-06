@@ -18,6 +18,7 @@ import type { HomeWork } from "@/lib/types";
 import { getDocumentDownloadUrl } from "@/lib/document-downloads";
 import { isVideoUrl } from "@/lib/upload-policy";
 import ThemeToggle from "@/components/theme-toggle";
+import DeferredFontStylesheet from "@/components/deferred-font-stylesheet";
 import HomeNavOptics from "@/components/home-nav-optics";
 import { EASE_OUT, SPRING_SOFT, Reveal } from "@/components/reveal";
 import { useActiveHomeSection, useHomeDataRefresh } from "@/components/home-hooks";
@@ -512,6 +513,7 @@ export default function HomeClient({
   return (
     <MotionConfig reducedMotion="user">
       <LazyMotion features={loadMotionFeatures}>
+        <DeferredFontStylesheet text={detailSections.map(({ title }) => title).join("")} />
         <SiteNav worksCount={works.length} sectionsCount={detailSections.length} showAbout={showAbout} />
 
         <main className="relative">

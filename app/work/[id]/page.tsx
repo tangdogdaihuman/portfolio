@@ -11,6 +11,7 @@ import ThemeToggle from "@/components/theme-toggle";
 import VisitTracker from "@/components/visit-tracker";
 import { rowToWork, rowToWorkImage } from "@/lib/work-mappers";
 import { isVideoUrl } from "@/lib/upload-policy";
+import DeferredFontStylesheet from "@/components/deferred-font-stylesheet";
 
 export const revalidate = 300;
 
@@ -96,6 +97,7 @@ export default async function WorkDetailPage(
 
   return (
     <main className="relative min-h-screen">
+      <DeferredFontStylesheet text={`${work.title}${work.work_date}`} />
       <VisitTracker />
       <header className="fixed left-1/2 top-4 z-[70] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2">
         <nav className="glass-strong animate-fade-up flex items-center justify-between gap-2 rounded-full py-1.5 pl-2 pr-1.5">

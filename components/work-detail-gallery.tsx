@@ -27,6 +27,7 @@ export default function WorkDetailGallery({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [readyMap, setReadyMap] = useState<Record<string, true>>({});
+  const [requestedImages, setRequestedImages] = useState<ReadonlySet<string>>(() => new Set());
   const [viewerWidth, setViewerWidth] = useState(0);
   const dragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
   const touchPanRef = useRef<{ x: number; y: number } | null>(null);
@@ -67,6 +68,40 @@ export default function WorkDetailGallery({
   const markReady = useCallback((key: string) => {
     setReadyMap((current) => (current[key] ? current : { ...current, [key]: true }));
   }, []);
+
+  useEffect(() => {
+    const deferredImages = new Map<Element, string>();
+    images.forEach((image, index) => {
+      const trigger = triggerRefs.current[index];
+      if (index > 0 && image.media_type !== "video" && trigger) {
+        deferredImages.set(trigger, image.id || String(index));
+      }
+    });
+    if (!deferredImages.size) return;
+
+    if (typeof IntersectionObserver === "undefined") {
+      const frame = requestAnimationFrame(() => {
+        setRequestedImages((current) => new Set([...current, ...deferredImages.values()]));
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+
+    const observer = new IntersectionObserver((entries) => {
+      const nearbyImages: string[] = [];
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const key = deferredImages.get(entry.target);
+        if (key !== undefined) nearbyImages.push(key);
+        observer.unobserve(entry.target);
+      }
+      if (nearbyImages.length) {
+        setRequestedImages((current) => new Set([...current, ...nearbyImages]));
+      }
+    }, { rootMargin: "450px 0px" });
+
+    deferredImages.forEach((_, trigger) => observer.observe(trigger));
+    return () => observer.disconnect();
+  }, [images]);
 
   const setZoomSafe = useCallback((value: number) => {
     const nextZoom = Math.min(5, Math.max(1, value));
@@ -218,11 +253,22 @@ export default function WorkDetailGallery({
 
   return (
     <LazyMotion features={loadMotionFeatures}>
+      <noscript>
+        <style>{".gallery-thumbnail-placeholder { display: none; } .gallery-thumbnail { opacity: 1; transform: none; scale: 1; }"}</style>
+      </noscript>
       <div className="space-y-8 md:space-y-14">
         {images.map((image, index) => {
           const imageKey = image.id || String(index);
           const isReady = Boolean(readyMap[imageKey]);
           const isVideo = image.media_type === "video";
+          const isFirst = index === 0;
+          const thumbnailAlt = `${workTitle} ${index + 1}`;
+          const thumbnail = {
+            src: image.thumb_url || image.image_url,
+            width: 2400,
+            height: 3000,
+            unoptimized: true,
+          };
 
           return (
             <figure key={imageKey} className="group">
@@ -246,24 +292,31 @@ export default function WorkDetailGallery({
                   />
                 ) : (
                   <>
-                    {!isReady && <span className="skeleton absolute inset-0" aria-hidden="true" />}
-                    <Image
-                      ref={(element) => {
-                        if (element?.complete && element.naturalWidth > 0) {
-                          requestAnimationFrame(() => markReady(imageKey));
-                        }
-                      }}
-                      src={image.thumb_url || image.image_url}
-                      alt={`${workTitle} ${index + 1}`}
-                      width={2400}
-                      height={3000}
-                      unoptimized
-                      sizes="(max-width: 768px) 98vw, 96vw"
-                      className={`relative w-full h-auto object-contain transition-[opacity,transform] duration-700 ease-out ${isReady ? "opacity-100 scale-100" : "opacity-0 scale-[1.015]"}`}
-                      priority={index < 2}
-                      onLoad={() => markReady(imageKey)}
-                      onError={() => markReady(imageKey)}
-                    />
+                    {isFirst || requestedImages.has(imageKey) ? (
+                      <>
+                        {!isReady && <span className="gallery-thumbnail-placeholder skeleton absolute inset-0" aria-hidden="true" />}
+                        <Image
+                          {...thumbnail}
+                          alt={thumbnailAlt}
+                          ref={(element) => {
+                            if (element?.complete && element.naturalWidth > 0) {
+                              requestAnimationFrame(() => markReady(imageKey));
+                            }
+                          }}
+                          className={`gallery-thumbnail relative w-full h-auto object-contain transition-[opacity,transform] duration-700 ease-out ${isReady ? "opacity-100 scale-100" : "opacity-0 scale-[1.015]"}`}
+                          preload={isFirst}
+                          onLoad={() => markReady(imageKey)}
+                          onError={() => markReady(imageKey)}
+                        />
+                      </>
+                    ) : (
+                      <span className="gallery-thumbnail-placeholder block aspect-[4/5]" aria-hidden="true" />
+                    )}
+                    {!isFirst && (
+                      <noscript>
+                        <Image {...thumbnail} alt={thumbnailAlt} loading="lazy" className="w-full h-auto object-contain" />
+                      </noscript>
+                    )}
                   </>
                 )}
               </button>
