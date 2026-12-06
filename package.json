@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "fonts:display": "node scripts/sync-display-font.mjs",
     "db:push": "npx tsx scripts/push-schema.ts",
     "test:schema": "node scripts/check-schema-source.mjs",
     "test:smoke": "node scripts/smoke-check.mjs",

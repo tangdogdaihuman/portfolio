@@ -38,6 +38,28 @@ test("联系区下载链接读取后台发布的简历与作品集", async ({ pa
   await expect(page.getByRole("link", { name: "作品集 PDF" })).toHaveAttribute("href", "/api/documents/portfolio");
 });
 
+test("后台更新作品标题后子集外的字仍能显示", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  let id = "";
+  try {
+    const work = await createWork(api, [image]);
+    id = work.id;
+    const title = "作品集 · 𠮷";
+    const response = await api.put(`/api/works/${id}`, { data: { title } });
+    expect(response.ok(), await response.text()).toBe(true);
+
+    const fontStylesheet = "https://fonts.googleapis.com/css2?*";
+    await page.route(fontStylesheet, (route) => route.abort());
+    const fontRequest = page.waitForRequest(fontStylesheet);
+    await page.goto(work.path);
+    await fontRequest;
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  } finally {
+    if (id) await api.delete(`/api/works/${id}`);
+    await api.dispose();
+  }
+});
+
 test("移动端灯箱可通过按钮切换，视频仅显示播放控制", async ({ page, baseURL }) => {
   const api = await newAdminApi(baseURL!);
   let id = "";
