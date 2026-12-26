@@ -4,7 +4,14 @@ export const MAX_CLEANUP_URLS = 50;
 export const UPLOAD_LIMIT_HINT = "图片 ≤ 50MB，视频 ≤ 500MB";
 export const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 
-const VIDEO_URL_PATTERN = /\.(mp4|webm|mov|avi|mkv)(\?.*)?$/i;
+const VIDEO_URL_PATTERN = /\.(mp4|webm|mov|avi|mkv)([?#].*)?$/i;
+export const WORK_MEDIA_PREFIX = "/api/work-media/";
+
+export function workMediaKey(url: string) {
+  if (!url.startsWith(WORK_MEDIA_PREFIX)) return null;
+  const key = url.slice(WORK_MEDIA_PREFIX.length);
+  return ORIGINAL_OBJECT_PATTERN.test(key) || /^thumbnails\/[a-z0-9]+\.webp$/i.test(key) ? key : null;
+}
 const ORIGINAL_OBJECT_PATTERN = /^originals\/([a-z0-9]+)\.(jpg|jpeg|png|webp|avif|mp4|webm|mov|avi|mkv)$/i;
 
 export function isVideoUrl(url: string): boolean {

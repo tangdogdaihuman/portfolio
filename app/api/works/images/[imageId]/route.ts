@@ -5,6 +5,7 @@ import { requireSameOrigin } from "@/lib/api-security";
 import { requireAuth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit-log";
 import { fail, ok } from "@/lib/api-response";
+import { prepareLegacyMediaChange } from "@/lib/work-images-replace";
 import { enqueueR2DeleteInTransaction, processR2DeleteJobs } from "@/lib/r2-delete-jobs";
 
 export async function DELETE(
@@ -49,11 +50,15 @@ export async function DELETE(
     await transaction.execute({ sql: "DELETE FROM work_images WHERE id = ?", args: [imageId] });
 
     const work = await transaction.execute({
-      sql: "SELECT image_url, thumb_url FROM works WHERE id = ?",
+      sql: "SELECT image_url, thumb_url, presentation FROM works WHERE id = ?",
       args: [workId],
     });
     if (work.rows.length > 0) {
       const w = work.rows[0];
+      if (!await prepareLegacyMediaChange(transaction, workId, w.presentation, new Set([imageId]))) {
+        await transaction.rollback();
+        return fail("CONFLICT", "请先在作品编辑页解除素材引用", 409);
+      }
       const isCover =
         (typeof w.image_url === "string" && w.image_url === row.image_url) ||
         (typeof w.thumb_url === "string" && w.thumb_url === row.thumb_url);

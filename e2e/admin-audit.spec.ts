@@ -134,13 +134,16 @@ test("编辑冲突后重载失败仍保留本地草稿", async ({ page, baseURL 
     ? route.fulfill({ status: 503 })
     : route.fulfill({ json: [{ id: "cover", image_url: pixel, thumb_url: pixel, media_type: "image" }] }));
   await page.route("**/api/works/1/save", (route) => route.fulfill({ status: 409 }));
+  await page.route("**/api/work-drafts/1", (route) => route.fulfill({
+    json: route.request().method() === "GET" ? null : { revision: crypto.randomUUID(), updatedAt: new Date().toISOString() },
+  }));
   await openAdmin(page, baseURL!);
 
   await expect(page.getByRole("link", { name: "回前台" })).toHaveCount(1);
   await workRow(page, "甲作品").getByRole("button", { name: "编辑" }).click();
   const title = page.getByLabel("标题", { exact: true });
   await title.fill("草稿标题");
-  await page.getByRole("button", { name: "保存修改" }).click();
+  await page.getByRole("button", { name: "发布更新" }).click();
   await expect(page.getByText("检测到他人已修改该作品，当前编辑内容已过期。")).toBeVisible();
 
   const reload = page.getByRole("button", { name: "放弃本地修改并重新加载" });

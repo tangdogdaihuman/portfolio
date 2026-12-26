@@ -1,3 +1,6 @@
+import { blankDraft, defaultMedia, workToDraft, type WorkAsset, type WorkDraft, type WorkNote } from "@/lib/work-content";
+import type { Work, WorkImage } from "@/lib/types";
+import { curateDetail } from "@/lib/portfolio-browse";
 import type { UploadedFile } from "@/lib/upload-client";
 
 export const SOFTWARE_PRESETS = [
@@ -15,54 +18,6 @@ export const SOFTWARE_PRESETS = [
   "RizomUV",
 ] as const;
 
-export interface WorkFormState {
-  title: string;
-  description: string;
-  tags: string;
-  software: string[];
-  softwareCustom: string;
-  workDate: string;
-  sizeWeight: number;
-  uploadedFiles: UploadedFile[];
-  coverIndex: number;
-  uploading: boolean;
-  uploadProgress: string;
-  uploadTotal: number;
-  uploadDone: number;
-}
-
-export function createEmptyWorkFormState(): WorkFormState {
-  return {
-    title: "",
-    description: "",
-    tags: "",
-    software: [],
-    softwareCustom: "",
-    workDate: "",
-    sizeWeight: 1,
-    uploadedFiles: [],
-    coverIndex: 0,
-    uploading: false,
-    uploadProgress: "",
-    uploadTotal: 0,
-    uploadDone: 0,
-  };
-}
-
-export function patchWorkFormState(state: WorkFormState, patch: Partial<WorkFormState>): WorkFormState {
-  return { ...state, ...patch };
-}
-
-export function appendUploadedFiles(state: WorkFormState, files: UploadedFile[]): WorkFormState {
-  return {
-    ...state,
-    uploadedFiles: [...state.uploadedFiles, ...files],
-    uploading: false,
-    uploadProgress: "",
-    uploadTotal: 0,
-    uploadDone: 0,
-  };
-}
 
 export function moveInArray<T>(arr: T[], fromIndex: number, toIndex: number): T[] {
   if (
@@ -80,138 +35,76 @@ export function moveInArray<T>(arr: T[], fromIndex: number, toIndex: number): T[
   return updated;
 }
 
-export function getMovedIndex(currentIndex: number, fromIndex: number, toIndex: number): number {
-  if (currentIndex === fromIndex) return toIndex;
-  if (fromIndex < currentIndex && toIndex >= currentIndex) return currentIndex - 1;
-  if (fromIndex > currentIndex && toIndex <= currentIndex) return currentIndex + 1;
-  return currentIndex;
-}
 
-export function getIndexAfterRemoval(currentIndex: number, removedIndex: number): number {
-  if (currentIndex === removedIndex) return Math.max(0, currentIndex - 1);
-  if (currentIndex > removedIndex) return currentIndex - 1;
-  return currentIndex;
-}
+export type UpdateDraft = (next: Partial<WorkDraft> | ((current: WorkDraft) => WorkDraft)) => void;
 
-export function moveUploadedFile(state: WorkFormState, fromIndex: number, toIndex: number): WorkFormState {
-  const uploadedFiles = moveInArray(state.uploadedFiles, fromIndex, toIndex);
-  if (uploadedFiles === state.uploadedFiles) return state;
-
+export function fromWork(work: Work, images: WorkImage[]) {
+  const content = curateDetail(work.id, workToDraft(work, images), !work.presentation);
+  const presets = new Set<string>(SOFTWARE_PRESETS);
   return {
-    ...state,
-    uploadedFiles,
-    coverIndex: getMovedIndex(state.coverIndex, fromIndex, toIndex),
+    ...content,
+    software: content.software.filter((name) => presets.has(name)),
+    softwareCustom: content.software.filter((name) => !presets.has(name)).join(", "),
   };
 }
 
-export function removeUploadedFile(state: WorkFormState, index: number): WorkFormState {
-  const uploadedFiles = state.uploadedFiles.filter((_, currentIndex) => currentIndex !== index);
-  if (uploadedFiles.length === 0) {
-    return {
-      ...state,
-      uploadedFiles,
-      coverIndex: 0,
-    };
-  }
+export function patchDraft(state: WorkDraft, patch: Parameters<UpdateDraft>[0]) {
+  return typeof patch === "function" ? patch(state) : { ...state, ...patch };
+}
 
+export function appendUploadedFiles(state: WorkDraft, files: UploadedFile[]): WorkDraft {
+  const added: WorkAsset[] = files.map((file) => ({
+    ...defaultMedia(crypto.randomUUID()),
+    imageUrl: file.imageUrl, thumbUrl: file.thumbUrl, imageSize: file.size, mediaType: file.mediaType,
+    duration: file.duration ?? 0,
+  }));
+  const assets = [...state.assets, ...added];
+  const cover = added.find((item) => item.mediaType === "image") ?? added[0];
+  return { ...state, assets, coverId: state.coverId || cover?.id || "" };
+}
+
+export function assetUsage(state: WorkDraft, id: string) {
+  const notes = state.notes.filter((note) => note.placements.some((item) => item.mediaId === id)).length;
+  const videos = state.assets.filter((item) => item.posterId === id).length;
+  return [notes ? `${notes} 条笔记` : "", videos ? `${videos} 个视频的海报` : ""].filter(Boolean).join("、");
+}
+
+export function changeAsset(state: WorkDraft, id: string, patch: Partial<WorkAsset> | null): WorkDraft {
+  const assets = state.assets.flatMap((item) => {
+    if (item.id === id) return patch ? [{ ...item, ...patch }] : [];
+    return item.posterId === id && (!patch || patch.access === "private") ? [{ ...item, posterId: "" }] : [item];
+  });
+  const notes = patch ? state.notes : state.notes.map((note) => {
+    const placements = note.placements.filter((p) => p.mediaId !== id);
+    return placements.length === note.placements.length ? note : { ...note, placements, layout: "group" as const };
+  });
+  const gallery = assets.filter((item) => item.access === "gallery");
+  const stillAvailable = (ref: string) => gallery.some((item) => item.id === ref);
   return {
-    ...state,
-    uploadedFiles,
-    coverIndex: getIndexAfterRemoval(state.coverIndex, index),
+    ...state, assets, notes,
+    coverId: stillAvailable(state.coverId) ? state.coverId : gallery[0]?.id ?? "",
+    heroId: stillAvailable(state.heroId) ? state.heroId : "",
+    videoId: stillAvailable(state.videoId) ? state.videoId : "",
   };
 }
 
-export function splitCommaValues(input: string): string[] {
-  return input
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-export function mergeSoftwareValues(selected: string[], customInput: string): string[] {
-  return Array.from(new Set([...selected, ...splitCommaValues(customInput)]));
-}
-
-export interface EditableImage {
-  id: string;
-  image_url: string;
-  thumb_url: string;
-  source: "existing" | "new";
-  size: number;
-  media_type: string;
-}
-
-export interface EditWorkFormState {
-  title: string;
-  description: string;
-  tags: string;
-  software: string[];
-  softwareCustom: string;
-  workDate: string;
-  sizeWeight: number;
-  allImages: EditableImage[];
-  coverIndex: number;
-  previewIndex: number;
-  loading: boolean;
-  loadError: boolean;
-  saving: boolean;
-  saveStep: string;
-  baseUpdatedAt: string;
-  conflict: boolean;
-}
-
-export function createEditWorkFormState(): EditWorkFormState {
+export function newNote(kind: WorkNote["kind"]): WorkNote {
   return {
-    title: "",
-    description: "",
-    tags: "",
-    software: [],
-    softwareCustom: "",
-    workDate: "",
-    sizeWeight: 1,
-    allImages: [],
-    coverIndex: 0,
-    previewIndex: 0,
-    loading: true,
-    loadError: false,
-    saving: false,
-    saveStep: "",
-    baseUpdatedAt: "",
-    conflict: false,
+    id: crypto.randomUUID(), kind, title: "", first: "", second: "", publish: false,
+    placements: [], parameters: [], layout: "group",
   };
 }
 
-export function patchEditWorkFormState(state: EditWorkFormState, patch: Partial<EditWorkFormState>): EditWorkFormState {
-  return { ...state, ...patch };
-}
-
-export function moveEditableImage(state: EditWorkFormState, fromIndex: number, toIndex: number): EditWorkFormState {
-  const allImages = moveInArray(state.allImages, fromIndex, toIndex);
-  if (allImages === state.allImages) return state;
+export function copyDraft(content: WorkDraft): WorkDraft {
+  const ids = new Map(content.assets.map((asset) => [asset.id, crypto.randomUUID()]));
+  const remap = (id: string) => ids.get(id) ?? "";
   return {
-    ...state,
-    allImages,
-    coverIndex: getMovedIndex(state.coverIndex, fromIndex, toIndex),
-    previewIndex: getMovedIndex(state.previewIndex, fromIndex, toIndex),
+    ...blankDraft(), ...content,
+    coverId: remap(content.coverId), heroId: remap(content.heroId), videoId: remap(content.videoId),
+    assets: content.assets.map((item) => ({ ...item, id: remap(item.id), posterId: remap(item.posterId) })),
+    notes: content.notes.map((note) => ({
+      ...note, id: crypto.randomUUID(),
+      placements: note.placements.map((p) => ({ ...p, mediaId: remap(p.mediaId) })),
+    })),
   };
-}
-
-export function removeEditableImage(state: EditWorkFormState, index: number): EditWorkFormState {
-  const allImages = state.allImages.filter((_, currentIndex) => currentIndex !== index);
-  if (allImages.length === 0) {
-    return { ...state, allImages, coverIndex: 0, previewIndex: 0 };
-  }
-  return {
-    ...state,
-    allImages,
-    coverIndex: getIndexAfterRemoval(state.coverIndex, index),
-    previewIndex: getIndexAfterRemoval(state.previewIndex, index),
-  };
-}
-
-export function nextTempImageId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `new_${crypto.randomUUID().slice(0, 8)}`;
-  }
-  return `new_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }

@@ -18,6 +18,8 @@ import {
   workDateField,
 } from "@/lib/validate/work-fields";
 import { rowToWork } from "@/lib/work-mappers";
+import { advanceDraftAfterSorting, draftUrls, privateCount, readDraft } from "@/lib/work-drafts";
+import { containsDraftMedia } from "@/lib/work-media";
 
 const updateSchema = z.object({
   title: titleField.optional(),
@@ -74,6 +76,9 @@ export async function PUT(
     const updates: string[] = [];
     const args: (string | number)[] = [];
     const expectedUpdatedAt = parsed.data.expectedUpdatedAt;
+    if (await containsDraftMedia([parsed.data])) {
+      return fail("BAD_REQUEST", "请从作品编辑页发布草稿素材", 400);
+    }
 
     for (const [key, value] of Object.entries(parsed.data)) {
       if (value === undefined) continue;
@@ -130,6 +135,9 @@ export async function PUT(
         args: [id],
       });
       updatedAt = (refreshed.rows[0]?.updated_at as string) || "";
+      if (expectedUpdatedAt && Object.keys(parsed.data).every((key) => ["sortOrder", "pinned", "expectedUpdatedAt"].includes(key))) {
+        await advanceDraftAfterSorting(transaction, id, expectedUpdatedAt, updatedAt);
+      }
 
       await transaction.commit();
     } catch (error) {
@@ -193,6 +201,13 @@ export async function DELETE(
         if (row.thumb_url) urls.push(row.thumb_url as string);
       }
 
+      const draft = await readDraft(id, transaction);
+      if (draft && (!draft.synced || privateCount(draft.content) > 0)) {
+        await transaction.rollback();
+        return fail("CONFLICT", "这件作品仍有未发布内容，请先在编辑页处理草稿。", 409);
+      }
+      if (draft) urls.push(...draftUrls(draft.content));
+      await transaction.execute({ sql: "DELETE FROM work_drafts WHERE id = ?", args: [id] });
       await transaction.execute({ sql: "DELETE FROM work_images WHERE work_id = ?", args: [id] });
       await transaction.execute({ sql: "DELETE FROM works WHERE id = ?", args: [id] });
       await enqueueR2DeleteInTransaction(transaction, urls);

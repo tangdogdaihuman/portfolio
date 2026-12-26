@@ -8,6 +8,7 @@ import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { writeAuditLog } from "@/lib/audit-log";
 import { fail, ok } from "@/lib/api-response";
 import { readJsonBody } from "@/lib/request-body";
+import { advanceDraftAfterSorting } from "@/lib/work-drafts";
 
 const itemSchema = z.object({
   id: z.string().min(1),
@@ -67,10 +68,9 @@ export async function PUT(req: NextRequest) {
           sql: "SELECT updated_at FROM works WHERE id = ?",
           args: [item.id],
         });
-        updated.push({
-          id: item.id,
-          updatedAt: (refreshed.rows[0]?.updated_at as string) || "",
-        });
+        const updatedAt = String(refreshed.rows[0].updated_at);
+        if (item.expectedUpdatedAt) await advanceDraftAfterSorting(transaction, item.id, item.expectedUpdatedAt, updatedAt);
+        updated.push({ id: item.id, updatedAt });
       }
 
       await transaction.commit();

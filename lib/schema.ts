@@ -14,11 +14,32 @@ export const BASE_SCHEMA_SQL = `
     software TEXT DEFAULT '',
     image_size INTEGER DEFAULT 0,
     size_weight REAL DEFAULT 1.0,
+    presentation TEXT NOT NULL DEFAULT '{}',
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
   );
 
   UPDATE works SET updated_at = datetime('now') WHERE updated_at IS NULL OR updated_at = '';
+
+  CREATE TABLE IF NOT EXISTS work_drafts (
+    id TEXT PRIMARY KEY,
+    base_updated_at TEXT,
+    revision TEXT NOT NULL,
+    published_revision TEXT,
+    content TEXT NOT NULL,
+    private_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS work_draft_media (
+    original_key TEXT PRIMARY KEY,
+    thumb_key TEXT NOT NULL UNIQUE,
+    object_secret BLOB NOT NULL,
+    content_type TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    ready INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 
   CREATE TABLE IF NOT EXISTS work_images (
     id TEXT PRIMARY KEY,
@@ -135,6 +156,7 @@ export const COLUMN_PATCHES = [
   { table: "works", column: "software", definition: "TEXT DEFAULT ''" },
   { table: "works", column: "image_size", definition: "INTEGER DEFAULT 0" },
   { table: "works", column: "size_weight", definition: "REAL DEFAULT 1.0" },
+  { table: "works", column: "presentation", definition: "TEXT NOT NULL DEFAULT '{}'" },
   { table: "intro", column: "tagline", definition: "TEXT NOT NULL DEFAULT ''" },
   { table: "work_images", column: "image_size", definition: "INTEGER DEFAULT 0" },
   { table: "work_images", column: "media_type", definition: "TEXT NOT NULL DEFAULT 'image'" },
@@ -151,6 +173,7 @@ export const RECORDED_MIGRATIONS = [
   "0008_verification_codes_table",
   "0009_media_url_reference_indexes",
   "0010_stats_and_retention_indexes",
+  "0011_private_work_drafts_and_presentation",
 ] as const;
 
 export type ColumnPatch = (typeof COLUMN_PATCHES)[number];

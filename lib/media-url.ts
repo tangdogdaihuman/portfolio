@@ -1,3 +1,5 @@
+import { workMediaKey } from "@/lib/upload-policy";
+
 export { IMMUTABLE_CACHE_CONTROL } from "@/lib/upload-policy";
 
 const OBJECT_PREFIXES = ["originals/", "thumbnails/"];
@@ -54,7 +56,7 @@ function parseOwnUrl(url: string): { origin: string; key: string } | null {
 }
 
 export function mediaUrlToKey(url: string): string | null {
-  return parseOwnUrl(url)?.key ?? null;
+  return workMediaKey(url) ?? parseOwnUrl(url)?.key ?? null;
 }
 
 export function normalizeMediaUrl(url: string): string {

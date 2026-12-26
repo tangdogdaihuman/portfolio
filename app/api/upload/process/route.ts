@@ -9,7 +9,8 @@ import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { getIdempotencyStore } from "@/lib/idempotency-store";
 import { fail, ok } from "@/lib/api-response";
 import { readJsonBody } from "@/lib/request-body";
-import { formatBytes, getUploadThumbnailKey, MAX_IMAGE_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_BYTES } from "@/lib/upload-policy";
+import { formatBytes, getUploadThumbnailKey, MAX_IMAGE_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_BYTES, WORK_MEDIA_PREFIX } from "@/lib/upload-policy";
+import { findDraftMedia, finishDraftMedia } from "@/lib/work-media";
 
 export async function POST(req: NextRequest) {
   try {
@@ -32,7 +33,8 @@ export async function POST(req: NextRequest) {
       reportMetric({ scope: "upload.process.invalid_key", value: 1, path: req.nextUrl.pathname });
       return fail("BAD_REQUEST", "Invalid originalKey", 400);
     }
-    const cacheKey = requestId ? `upload:process:${requestId}` : "";
+    const draft = input.draft === true;
+    const cacheKey = requestId ? `upload:process:${draft}:${requestId}` : "";
     const cached = cacheKey
       ? getIdempotencyStore().get<{ originalKey: string; imageUrl: string; thumbUrl: string }>(cacheKey)
       : null;
@@ -43,14 +45,22 @@ export async function POST(req: NextRequest) {
       return ok({ imageUrl: cached.imageUrl, thumbUrl: cached.thumbUrl });
     }
 
+    const reservation = await findDraftMedia(originalKey);
+    if (draft !== Boolean(reservation) || (reservation && reservation.original !== originalKey)) {
+      return fail("BAD_REQUEST", "上传记录不匹配，请重新上传。", 400);
+    }
+    const encryption = reservation?.encryption;
+    const urlFor = (key: string) => draft ? WORK_MEDIA_PREFIX + key : publicUrl(key);
     if (thumbKey === originalKey) {
-      const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: originalKey }));
+      const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: originalKey, ...encryption }));
       const size = Number(head.ContentLength ?? 0);
+      if (reservation && reservation.size !== size) return fail("BAD_REQUEST", "视频未完整上传", 400);
       if (size <= 0 || size > MAX_VIDEO_UPLOAD_BYTES) {
         reportMetric({ scope: "upload.process.video_too_large", value: 1, path: req.nextUrl.pathname, meta: { originalKey, size } });
         return fail("PAYLOAD_TOO_LARGE", `视频过大，限制为 ${formatBytes(MAX_VIDEO_UPLOAD_BYTES)}`, 413);
       }
-      const videoPayload = { imageUrl: publicUrl(originalKey), thumbUrl: publicUrl(originalKey) };
+      if (draft) await finishDraftMedia(originalKey);
+      const videoPayload = { imageUrl: urlFor(originalKey), thumbUrl: urlFor(originalKey) };
       if (cacheKey) {
         getIdempotencyStore().set(cacheKey, { originalKey, ...videoPayload }, 10 * 60 * 1000);
       }
@@ -58,7 +68,7 @@ export async function POST(req: NextRequest) {
     }
 
     const getResponse = await r2.send(
-      new GetObjectCommand({ Bucket: R2_BUCKET, Key: originalKey })
+      new GetObjectCommand({ Bucket: R2_BUCKET, Key: originalKey, ...encryption })
     );
     if (!getResponse.Body) {
       reportMetric({ scope: "upload.process.empty_original", value: 1, path: req.nextUrl.pathname, meta: { originalKey } });
@@ -73,6 +83,7 @@ export async function POST(req: NextRequest) {
       chunks.push(Buffer.from(chunk));
     }
     const originalBuffer = Buffer.concat(chunks);
+    if (reservation && reservation.size !== originalBuffer.length) return fail("BAD_REQUEST", "图片未完整上传", 400);
     if (originalBuffer.length === 0) {
       reportMetric({ scope: "upload.process.empty_buffer", value: 1, path: req.nextUrl.pathname, meta: { originalKey } });
       return fail("BAD_REQUEST", "Original file is empty", 400);
@@ -86,7 +97,8 @@ export async function POST(req: NextRequest) {
           Key: thumbKey,
           Body: thumbnail,
           ContentType: "image/webp",
-          CacheControl: IMMUTABLE_CACHE_CONTROL,
+          CacheControl: draft ? "private, no-store" : IMMUTABLE_CACHE_CONTROL,
+          ...encryption,
           IfNoneMatch: "*",
         })
       );
@@ -94,9 +106,10 @@ export async function POST(req: NextRequest) {
       if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 412) throw error;
     }
 
+    if (draft) await finishDraftMedia(originalKey);
     const payload = {
-      imageUrl: publicUrl(originalKey),
-      thumbUrl: publicUrl(thumbKey),
+      imageUrl: urlFor(originalKey),
+      thumbUrl: urlFor(thumbKey),
     };
     if (cacheKey) {
       getIdempotencyStore().set(cacheKey, { originalKey, ...payload }, 10 * 60 * 1000);

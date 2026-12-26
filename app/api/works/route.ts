@@ -23,6 +23,8 @@ import {
 import { findCoverImage, replaceWorkImagesInTransaction, type PreparedWorkImage } from "@/lib/work-images-replace";
 import { rowToWork } from "@/lib/work-mappers";
 import { getHomeWorks } from "@/lib/home-works";
+import { publishDraft } from "@/lib/work-drafts";
+import { containsDraftMedia } from "@/lib/work-media";
 
 const imageSchema = z.object({
   imageUrl: urlField,
@@ -61,7 +63,9 @@ async function loadWorksList() {
 
 export async function GET(req: NextRequest) {
   if (await verifyAuthRequest(req)) {
-    return ok(await loadWorksList());
+    const response = ok(await loadWorksList());
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
   }
   return ok(await getHomeWorks());
 }
@@ -77,6 +81,9 @@ export async function POST(req: NextRequest) {
 
     const body = await readJsonBody(req);
     if (!body.ok) return body.response;
+    if (body.data && typeof body.data === "object" && "draftId" in body.data) {
+      return await publishDraft(req, body.data);
+    }
     const parsed = workSchema.safeParse(body.data);
     if (!parsed.success) {
       return fail("BAD_REQUEST", "Invalid work payload", 400, parsed.error.flatten());
@@ -96,6 +103,9 @@ export async function POST(req: NextRequest) {
     const cover = findCoverImage(images, { image_url: imageUrl, thumb_url: thumbUrl });
     if (images.length > 0 && !cover) {
       return fail("BAD_REQUEST", "Cover image must be included in images", 400);
+    }
+    if (await containsDraftMedia([parsed.data, ...images])) {
+      return fail("BAD_REQUEST", "请从作品编辑页发布草稿素材", 400);
     }
 
     const transaction = await db.transaction("write");

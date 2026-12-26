@@ -2,6 +2,8 @@ import { tagsToArray } from "@/lib/db";
 import { normalizeMediaUrl } from "@/lib/media-url";
 import type { HomeWork, Work, WorkImage } from "@/lib/types";
 import { isVideoUrl } from "@/lib/upload-policy";
+import { parsePresentation } from "@/lib/validate/work-draft";
+import { legacyVideoDuration } from "@/lib/portfolio-browse";
 
 function readString(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -42,11 +44,16 @@ export function rowToWork(row: Record<string, unknown>): Work {
     updated_at: readString(row.updated_at),
     image_count: row.image_count === undefined ? undefined : readNumber(row.image_count),
     total_size: row.total_size === undefined ? undefined : readNumber(row.total_size),
+    presentation: parsePresentation(row.presentation),
   };
 }
 
 export function rowToHomeWork(row: Record<string, unknown>): HomeWork {
+  const firstVideo = readString(row.first_video_url);
   return {
+    has_video: Boolean(firstVideo) || isVideoUrl(readString(row.cover_url)) || isVideoUrl(readString(row.thumb_url)),
+    has_notes: readBoolean(row.has_notes),
+    video_duration: readNumber(row.video_duration, legacyVideoDuration(readString(row.id), firstVideo)),
     id: readString(row.id),
     title: readString(row.title),
     thumb_url: normalizeMediaUrl(readString(row.thumb_url)),
@@ -65,7 +72,7 @@ export function rowToWorkImage(row: Record<string, unknown>): WorkImage {
     work_id: readString(row.work_id),
     image_url: imageUrl,
     thumb_url: normalizeMediaUrl(readString(row.thumb_url)),
-    media_type: readString(row.media_type) || (isVideoUrl(imageUrl) ? "video" : "image"),
+    media_type: isVideoUrl(imageUrl) ? "video" : readString(row.media_type) || "image",
     sort_order: readNumber(row.sort_order),
     image_size: readNumber(row.image_size),
     created_at: readString(row.created_at),

@@ -3,7 +3,9 @@
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cleanupUploadedFiles, uploadImageToR2, type UploadedFile } from "@/lib/upload-client";
-import { SOFTWARE_PRESETS } from "@/components/admin/work-form-state";
+import { assetUsage, changeAsset, moveInArray, SOFTWARE_PRESETS, type UpdateDraft } from "@/components/admin/work-form-state";
+import { gallerySelection, posterFor, type WorkAsset, type WorkDraft } from "@/lib/work-content";
+import ConfirmDialog from "@/components/admin/confirm-dialog";
 
 export interface UploadFailure {
   id: number;
@@ -51,7 +53,7 @@ export function useMultiFileUpload({ onUploaded }: { onUploaded: (files: Uploade
         cursor += 1;
         const file = batch[index];
         try {
-          results[index] = await uploadImageToR2(file);
+          results[index] = await uploadImageToR2(file, true);
         } catch (error) {
           const reason = error instanceof Error ? error.message : "上传失败";
           const failure = { id: ++failureIdRef.current, name: file.name, reason, file };
@@ -209,114 +211,143 @@ export function SoftwarePicker({
   );
 }
 
-export interface ThumbFile {
-  key: string;
-  imageUrl: string;
-  thumbUrl: string;
-  mediaType: string;
+export function MediaThumb({ asset, draft }: { asset: WorkAsset; draft: WorkDraft }) {
+  return (
+    <>
+      <Image src={posterFor(asset, draft)} alt="" fill unoptimized draggable={false} className="object-cover" />
+      {asset.mediaType === "video" && <span className="studio-play">▶</span>}
+    </>
+  );
 }
 
-export function SortableThumbGrid({
-  files,
-  coverIndex,
-  previewIndex,
-  onPreview,
-  onCover,
-  onRemove,
-  onMove,
-  disabled = false,
-}: {
-  files: ThumbFile[];
-  coverIndex: number;
-  previewIndex: number;
-  onPreview: (index: number) => void;
-  onCover: (index: number) => void;
-  onRemove: (index: number) => void;
-  onMove: (fromIndex: number, toIndex: number) => void;
-  disabled?: boolean;
+export function SortableThumbGrid({ draft, update, select, selectedId }: {
+  draft: WorkDraft;
+  update: UpdateDraft;
+  select: (id: string) => void;
+  selectedId: string;
 }) {
-  const dragIdxRef = useRef<number | null>(null);
-  const activePreviewIndex = files.length === 0 ? 0 : Math.min(previewIndex, files.length - 1);
-  const previewFile = files[activePreviewIndex] || files[0];
+  const [remove, setRemove] = useState<WorkAsset | null>(null);
+  const dragId = useRef<string | null>(null);
+  const { assets } = draft;
+  const { hero, video } = gallerySelection(draft);
+  const selected = assets.find((asset) => asset.id === selectedId) ?? assets[0];
+  if (!selected) return null;
+  const isVideo = selected.mediaType === "video";
+  const inGallery = selected.access === "gallery";
+  const usage = remove && assetUsage(draft, remove.id);
+  const change = (patch: Partial<WorkAsset>) => update((current) => changeAsset(current, selected.id, patch));
+  function move(from: number, to: number) {
+    update((current) => ({ ...current, assets: moveInArray(current.assets, from, to) }));
+  }
 
   return (
-    <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_18rem]">
-      <div className="flex flex-wrap content-start gap-2">
-        {files.map((file, index) => (
-          <div key={file.key} className="w-20">
-            <div
-              draggable={!disabled}
-              onDragStart={() => { dragIdxRef.current = index; }}
-              onDragOver={(event) => event.preventDefault()}
-              onDragEnd={() => { dragIdxRef.current = null; }}
-              onDrop={(event) => {
-                event.preventDefault();
-                const fromIndex = dragIdxRef.current;
-                dragIdxRef.current = null;
-                if (!disabled && fromIndex !== null && fromIndex !== index) onMove(fromIndex, index);
-              }}
-              className={`relative h-16 rounded-xl border ${index === activePreviewIndex ? "border-accent" : "border-border/60"}`}
-            >
-              <button type="button" onClick={() => onPreview(index)} aria-label={`预览第 ${index + 1} 项媒体`} aria-pressed={index === activePreviewIndex} className="absolute inset-0 cursor-grab overflow-hidden rounded-xl active:cursor-grabbing">
-                {file.mediaType === "video" ? (
-                  <video src={file.imageUrl} muted playsInline preload="metadata" className="pointer-events-none h-full w-full object-cover" />
-                ) : (
-                  <Image src={file.thumbUrl} alt="" fill sizes="80px" unoptimized draggable={false} className="object-cover" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => onCover(index)}
-                aria-label={`将第 ${index + 1} 项媒体设为封面`}
-                aria-pressed={index === coverIndex}
-                className={`absolute bottom-1 left-1 rounded-full border px-1.5 py-0.5 text-[9px] ${
-                  index === coverIndex
-                    ? "border-accent bg-accent text-on-accent"
-                    : "border-border/70 bg-bg/70 text-text-muted backdrop-blur-sm hover:text-text"
-                }`}
-              >
-                封面
-              </button>
-              <button
-                type="button"
-                onClick={() => onRemove(index)}
-                className="glass-chip absolute right-0.5 top-0.5 flex h-7 w-7 items-center justify-center rounded-full text-xs text-text-muted transition-colors hover:text-red-400"
-                aria-label={`删除第 ${index + 1} 张`}
-              >
-                ×
-              </button>
+    <div className="studio-media">
+      <div className="studio-tiles">
+        {assets.map((asset, index) => (
+          <div
+            key={asset.id}
+            draggable
+            onDragStart={() => { dragId.current = asset.id; }}
+            onDragEnd={() => { dragId.current = null; }}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              event.preventDefault();
+              const from = assets.findIndex((item) => item.id === dragId.current);
+              dragId.current = null;
+              if (from >= 0 && from !== index) move(from, index);
+            }}
+          >
+            <button type="button" className="studio-tile" onClick={() => select(asset.id)}
+              aria-label={`预览第 ${index + 1} 项媒体`} aria-pressed={selected.id === asset.id}>
+              <MediaThumb asset={asset} draft={draft} />
+              <span className="studio-mark">
+                {[
+                  asset.access === "private" && "私有", asset.access === "note" && "配图",
+                  asset.id === draft.coverId && "封面", asset.id === hero?.id && asset.mediaType === "image" && "首图",
+                  asset.id === video?.id && "演示",
+                ].filter(Boolean).join(" · ") || index + 1}
+              </span>
+            </button>
+            <div className="studio-tile-tools">
+              <button type="button" disabled={!index} onClick={() => move(index, index - 1)} aria-label={`前移第 ${index + 1} 项媒体`}>←</button>
+              <button type="button" disabled={asset.access !== "gallery"} onClick={() => update({ coverId: asset.id })}
+                aria-label={`将第 ${index + 1} 项媒体设为封面`} title="首页封面" aria-pressed={draft.coverId === asset.id}>★</button>
+              <button type="button" disabled={index === assets.length - 1} onClick={() => move(index, index + 1)} aria-label={`后移第 ${index + 1} 项媒体`}>→</button>
             </div>
-            {files.length > 1 && (
-              <div className="mt-1 flex gap-1">
-                <button type="button" onClick={() => onMove(index, index - 1)} disabled={index === 0} aria-label={`前移第 ${index + 1} 项媒体`} className="glass-chip min-h-8 flex-1 rounded-full text-xs text-text-muted disabled:opacity-30">←</button>
-                <button type="button" onClick={() => onMove(index, index + 1)} disabled={index === files.length - 1} aria-label={`后移第 ${index + 1} 项媒体`} className="glass-chip min-h-8 flex-1 rounded-full text-xs text-text-muted disabled:opacity-30">→</button>
-              </div>
-            )}
           </div>
         ))}
-        {files.length === 0 && <p className="text-text-muted text-xs">暂无图片</p>}
       </div>
-      {files.length > 0 && (
-        <div className="glass min-w-0 rounded-[24px] p-3">
-          <p className="meta-label mb-2">原图预览</p>
-          {previewFile?.mediaType === "video" ? (
-            <video
-              src={previewFile.imageUrl}
-              controls
-              className="w-full h-auto max-h-[18rem] rounded-2xl border border-border/40 bg-bg/70 object-contain"
-            />
-          ) : (
-            <Image
-              src={previewFile.imageUrl}
-              alt="原图预览"
-              width={840}
-              height={840}
-              unoptimized
-              className="w-full h-auto max-h-[18rem] rounded-2xl border border-border/40 bg-bg/70 object-contain"
-            />
-          )}
+      <div className="studio-inspector">
+        {isVideo ? (
+          <video src={selected.imageUrl} preload="none" controls playsInline poster={posterFor(selected, draft)} aria-label="视频预览" />
+        ) : (
+          <Image src={selected.imageUrl} alt="原图预览" width={690} height={450} unoptimized />
+        )}
+        <div className="studio-row">
+          <span>素材 {assets.indexOf(selected) + 1} / {assets.length}</span>
+          <select aria-label="素材公开范围" value={selected.access}
+            onChange={(e) => change({ access: e.target.value as WorkAsset["access"] })}>
+            <option value="gallery">公开画廊</option>
+            <option value="note">仅配图或海报</option>
+            <option value="private">仅草稿</option>
+          </select>
         </div>
-      )}
+        {selected.access !== "gallery" && (
+          <p className="studio-hint">{selected.access === "note"
+            ? "作为公开笔记的配图或视频海报时可见，平时不进画廊。"
+            : "本稿发布时会排除这项素材。其他作品已经公开的副本或链接仍可访问。"}</p>
+        )}
+        {inGallery && (
+          <div className="studio-options">
+            <button type="button" aria-pressed={draft.coverId === selected.id}
+              onClick={() => update({ coverId: selected.id })}>首页封面</button>
+            {isVideo ? (
+              <button type="button" aria-pressed={video?.id === selected.id}
+                onClick={() => update({ videoId: selected.id })}>主演示</button>
+            ) : (
+              <button type="button" aria-pressed={hero?.id === selected.id}
+                onClick={() => update({ heroId: selected.id })}>详情首图</button>
+            )}
+            <button type="button" aria-pressed={selected.featured} onClick={() => change({ featured: !selected.featured })}>重点展示</button>
+          </div>
+        )}
+        {isVideo && (
+          <>
+            <label>视频海报
+              <select value={selected.posterId} onChange={(e) => change({ posterId: e.target.value })}>
+                <option value="">自动选择</option>
+                {assets.map((item, i) => item.mediaType === "image" && item.access !== "private" && (
+                  <option key={item.id} value={item.id}>{i + 1} · {item.caption || "图片"}</option>
+                ))}
+              </select>
+            </label>
+            <div className="studio-pair">
+              {video?.id === selected.id && (
+                <label>演示名称
+                  <select value={draft.videoLabel} onChange={(e) => update({ videoLabel: e.target.value as WorkDraft["videoLabel"] })}>
+                    <option>动态演示</option><option>转台演示</option>
+                  </select>
+                </label>
+              )}
+              <label>时长（秒）
+                <input type="number" min="0" max="86400" step="any" value={selected.duration || ""} placeholder="选填"
+                  onChange={(e) => change({ duration: Math.max(0, Math.min(86400, Number(e.target.value))) })} />
+              </label>
+            </div>
+          </>
+        )}
+        <label>图注<input value={selected.caption} maxLength={300} placeholder="这张图值得留意什么？"
+          onChange={(e) => change({ caption: e.target.value })} /></label>
+        <label>替代文字<input value={selected.alt} maxLength={300} placeholder="为使用读屏工具的访客描述画面"
+          onChange={(e) => change({ alt: e.target.value })} /></label>
+        <button type="button" className="studio-text-action danger" onClick={() => setRemove(selected)}>从作品移除</button>
+      </div>
+      <ConfirmDialog open={Boolean(remove)} title="从作品移除素材"
+        body={`${usage ? `这项素材还用于${usage}，移除后会一并解除这些引用。` : ""}已发布版本在再次发布前保持原样，其他作品不会受影响。`}
+        confirmText="确认移除" onCancel={() => setRemove(null)} onConfirm={() => {
+          if (remove) update((current) => changeAsset(current, remove.id, null));
+          setRemove(null);
+        }} />
     </div>
   );
 }

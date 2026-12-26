@@ -1,3 +1,5 @@
+import type { WorkPresentation } from "@/lib/work-content";
+
 export interface Work {
   id: string;
   title: string;
@@ -15,12 +17,18 @@ export interface Work {
   updated_at: string;
   image_count?: number;
   total_size?: number;
+  presentation?: WorkPresentation;
 }
 
 export type HomeWork = Pick<
   Work,
   "id" | "title" | "thumb_url" | "tags" | "work_date" | "pinned" | "image_count" | "size_weight"
->;
+> & {
+  has_video?: boolean;
+  has_notes?: boolean;
+  video_duration?: number;
+  versions?: Array<{ id: string; label: string }>;
+};
 
 export interface WorkImage {
   id: string;

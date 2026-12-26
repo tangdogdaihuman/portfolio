@@ -2,10 +2,13 @@
 
 import Image from "next/image";
 import type { Work } from "@/lib/types";
+import type { DraftSummary } from "@/lib/work-content";
 import { isVideoUrl } from "@/lib/upload-policy";
 
 export default function WorkList({
   works,
+  drafts,
+  onDraft,
   onDelete,
   onTogglePin,
   onEdit,
@@ -13,20 +16,38 @@ export default function WorkList({
   disabled = false,
 }: {
   works: Work[];
+  drafts: DraftSummary[];
+  onDraft: (id: string, preview?: boolean) => void;
   onDelete: (work: Work) => void;
   onTogglePin: (work: Work) => void;
-  onEdit: (id: string) => void;
+  onEdit: (id: string, preview?: boolean) => void;
   onReorder: (work: Work, direction: "up" | "down") => void;
   disabled?: boolean;
 }) {
   const totalWeight = works.reduce((sum, work) => sum + (work.size_weight ?? 1), 0);
+  const unpublished = drafts.filter((item) => !item.baseUpdatedAt);
+  const action = "glass-chip min-h-10 rounded-full px-3.5 text-xs text-text-muted hover:text-text transition-colors disabled:opacity-50";
 
   return (
     <div className="space-y-3">
-      {works.length === 0 && (
+      {unpublished.map((draft) => (
+        <div key={draft.id} className="glass flex flex-wrap items-center gap-2 rounded-[24px] p-4 md:p-5">
+          <div className="min-w-0 basis-full sm:flex-1">
+            <h3 className="font-display text-text truncate">{draft.title.trim() || "未命名作品"}</h3>
+            <p className="mt-1 text-xs text-text-muted">
+              <span className="text-accent">私有草稿</span> · {new Date(draft.updatedAt).toLocaleString("zh-CN")} 保存
+            </p>
+          </div>
+          <button type="button" className={action} onClick={() => onDraft(draft.id, true)}>预览</button>
+          <button type="button" className={action} onClick={() => onDraft(draft.id)}>继续编辑</button>
+        </div>
+      ))}
+      {works.length === 0 && unpublished.length === 0 && (
         <p className="text-text-muted text-sm">暂无作品</p>
       )}
       {works.map((work, i) => {
+        const draft = drafts.find((item) => item.id === work.id);
+        const pending = draft && !draft.synced;
         const wgt = work.size_weight ?? 1;
         const wpct = totalWeight > 0 ? (wgt / totalWeight) * 100 : 0;
         const canMoveUp = i > 0 && works[i - 1].pinned === work.pinned;
@@ -39,13 +60,7 @@ export default function WorkList({
           >
             <div className="flex flex-wrap items-start gap-4 sm:flex-nowrap">
               {isVideoUrl(work.thumb_url) ? (
-                <video
-                  src={work.thumb_url}
-                  muted
-                  playsInline
-                  preload="metadata"
-                  className="h-16 w-20 flex-shrink-0 rounded-xl object-cover"
-                />
+                <span className="glass-chip grid h-16 w-20 shrink-0 place-items-center rounded-xl text-sm">▶ 视频</span>
               ) : (
                 <Image
                   src={work.thumb_url}
@@ -65,6 +80,10 @@ export default function WorkList({
                     </span>
                   )}
                 </div>
+                <p className="mt-1 text-xs text-text-muted">
+                  已发布{pending && <span className="text-accent"> · 有未发布修改</span>}
+                  {Boolean(draft?.privateCount) && " · 含私有内容"}
+                </p>
                 <div className="flex items-center gap-3 mt-1">
                   {work.work_date && (
                     <span className="text-xs text-accent">{work.work_date}</span>
@@ -112,7 +131,10 @@ export default function WorkList({
                   </button>
                 </div>
                 <button type="button" disabled={disabled} onClick={() => onTogglePin(work)} className="glass-chip min-h-10 rounded-full px-3.5 text-xs text-text-muted hover:text-text transition-colors disabled:opacity-50">{work.pinned ? "取消置顶" : "置顶"}</button>
-                <button type="button" disabled={disabled} onClick={() => onEdit(work.id)} className="glass-chip min-h-10 rounded-full px-3.5 text-xs text-text-muted hover:text-text transition-colors disabled:opacity-50">编辑</button>
+                <div className="flex gap-1">
+                  <button type="button" disabled={disabled} onClick={() => onEdit(work.id, true)} className={action}>预览</button>
+                  <button type="button" disabled={disabled} onClick={() => onEdit(work.id)} className={action}>{pending ? "继续编辑" : "编辑"}</button>
+                </div>
                 <button type="button" disabled={disabled} onClick={() => onDelete(work)} className="min-h-10 rounded-full border border-red-400/30 px-3.5 text-xs text-red-300/80 hover:border-red-400/50 hover:text-red-300 transition-colors disabled:opacity-50">删除</button>
               </div>
             </div>

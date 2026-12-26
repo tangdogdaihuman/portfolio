@@ -21,7 +21,8 @@ import ThemeToggle from "@/components/theme-toggle";
 import DeferredFontStylesheet from "@/components/deferred-font-stylesheet";
 import HomeNavOptics from "@/components/home-nav-optics";
 import { EASE_OUT, SPRING_SOFT, Reveal } from "@/components/reveal";
-import { useActiveHomeSection, useHomeDataRefresh } from "@/components/home-hooks";
+import { useActiveHomeSection, useHomeDataRefresh, usePortfolioBrowse } from "@/components/home-hooks";
+import { browseProjects, type SortMode } from "@/lib/portfolio-browse";
 import { loadMotionFeatures } from "@/components/motion-features";
 
 const DEFAULT_TAGLINE = "Hard Surface / Stylized Character / Game Art";
@@ -39,8 +40,6 @@ function getCoarsePointerSnapshot() {
 function useCoarsePointer() {
   return useSyncExternalStore(subscribeCoarsePointer, getCoarsePointerSnapshot, () => false);
 }
-
-type SortMode = "default" | "newest" | "oldest";
 
 const SORT_OPTIONS: Array<{ value: SortMode; label: string }> = [
   { value: "default", label: "精选" },
@@ -228,18 +227,6 @@ function WorkThumbImage({ work, priority }: { work: HomeWork; priority: boolean 
     }
   }, [work.thumb_url]);
 
-  if (isVideoUrl(work.thumb_url)) {
-    return (
-      <video
-        src={`${work.thumb_url}#t=0.5`}
-        muted
-        playsInline
-        preload="metadata"
-        className="block aspect-[4/5] w-full object-cover"
-      />
-    );
-  }
-
   return (
     <Image
       ref={imageRef}
@@ -248,7 +235,8 @@ function WorkThumbImage({ work, priority }: { work: HomeWork; priority: boolean 
       width={1200}
       height={1500}
       unoptimized
-      priority={priority}
+      loading={priority ? "eager" : "lazy"}
+      fetchPriority={priority ? "high" : "auto"}
       sizes="(max-width: 768px) 92vw, (max-width: 1280px) 58vw, 44vw"
       className={`block h-auto w-full object-cover transition-opacity duration-700 ${
         ready ? "opacity-100" : "opacity-0"
@@ -261,10 +249,20 @@ function WorkThumbImage({ work, priority }: { work: HomeWork; priority: boolean 
   );
 }
 
-function WorkCard({ work, index, priority }: { work: HomeWork; index: number; priority: boolean }) {
+function WorkCard({ work, index, priority, rememberCard }: {
+  work: HomeWork;
+  index: number;
+  priority: boolean;
+  rememberCard: (card: HTMLAnchorElement, id: string) => void;
+}) {
   return (
     <Link
       href={`/work/${work.id}`}
+      data-work-id={work.id}
+      prefetch={false}
+      onClick={(event) => {
+        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) rememberCard(event.currentTarget, work.id);
+      }}
       data-cursor="查看"
       className="group block"
       aria-label={work.title}
@@ -275,12 +273,16 @@ function WorkCard({ work, index, priority }: { work: HomeWork; index: number; pr
             <WorkThumbImage work={work} priority={priority} />
           </div>
         </div>
-        <span className="meta-label pointer-events-none absolute left-4 top-4 text-[0.68rem] tracking-[0.2em] text-white/85">
+        <span className="meta-label pointer-events-none absolute left-3 top-3 rounded bg-black/55 px-2 py-1 text-[0.68rem] tracking-[0.2em] text-white!">
           №&nbsp;{String(index + 1).padStart(2, "0")}
         </span>
-        <span className="meta-label pointer-events-none absolute bottom-4 right-4 text-[0.68rem] tracking-[0.2em] text-white/85">
-          {(work.image_count || 1) > 1 ? `${work.image_count}P` : "单图"}
-        </span>
+        {((work.versions?.length ?? 0) > 1 || work.has_video || work.has_notes) && (
+          <span className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-3 rounded-md bg-black/75 px-3 py-1.5 text-xs font-medium text-white transition-opacity group-hover:md:opacity-0">
+            {work.versions && work.versions.length > 1 && <span>{work.versions.length} 个版本</span>}
+            {work.has_video && <span>▶ {work.video_duration ? `${Math.round(work.video_duration)} 秒` : "动态演示"}</span>}
+            {work.has_notes && <span>制作笔记</span>}
+          </span>
+        )}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-black/0 to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100"
@@ -297,12 +299,12 @@ function WorkCard({ work, index, priority }: { work: HomeWork; index: number; pr
           </span>
         )}
       </div>
-      <div className="mt-5 flex items-end justify-between gap-4 px-1">
-        <h3 className="font-impact font-extrabold min-w-0 text-[clamp(1.4rem,2.6vw,2.2rem)] uppercase leading-[1.08] text-text transition-colors duration-300 group-hover:text-accent-strong">
+      <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 px-1">
+        <h3 className="font-display min-w-0 text-[clamp(1.4rem,2.6vw,2.2rem)] font-extrabold leading-tight text-text transition-colors [overflow-wrap:anywhere] group-hover:text-accent-strong">
           {work.title}
         </h3>
-        <div className="meta-label flex shrink-0 items-baseline gap-3 pb-1 text-right">
-          {work.tags.slice(0, 2).map((tag) => (
+        <div className="meta-label flex min-w-0 flex-wrap items-baseline gap-3 pb-1 [overflow-wrap:anywhere]">
+          {work.tags.slice(0, 1).map((tag) => (
             <span key={tag}>{tag}</span>
           ))}
           {work.work_date && <span>{work.work_date}</span>}
@@ -478,25 +480,13 @@ export default function HomeClient({
     defaultTagline: DEFAULT_TAGLINE,
   });
 
-  const [activeTag, setActiveTag] = useState<string | null>(null);
-  const [sortMode, setSortMode] = useState<SortMode>("default");
+  const { activeTag, setActiveTag, sortMode, setSortMode, animateGrid, rememberCard } = usePortfolioBrowse(works);
   const [heroTitleSettled, setHeroTitleSettled] = useState(false);
   const heroRef = useRef<HTMLDivElement>(null);
   const isCoarsePointer = useCoarsePointer();
 
   const tags = useMemo(() => [...new Set(works.flatMap((w) => w.tags))], [works]);
-  const filtered = useMemo(
-    () => (activeTag ? works.filter((w) => w.tags.includes(activeTag)) : works),
-    [activeTag, works]
-  );
-  const sorted = useMemo(() => {
-    if (sortMode === "default") return filtered;
-    return [...filtered].sort((a, b) => {
-      const da = a.work_date || "";
-      const db = b.work_date || "";
-      return sortMode === "newest" ? db.localeCompare(da) : da.localeCompare(db);
-    });
-  }, [filtered, sortMode]);
+  const sorted = useMemo(() => browseProjects(works, activeTag, sortMode), [works, activeTag, sortMode]);
 
   const { scrollYProgress } = useScroll({ target: heroRef, offset: ["start start", "end start"] });
   const reduceMotion = useReducedMotion();
@@ -658,7 +648,7 @@ export default function HomeClient({
             </div>
           </div>
 
-          <section id="works" tabIndex={-1} className="relative mx-auto max-w-[90rem] scroll-mt-28 px-5 pb-24 pt-20 md:px-8 md:pt-24">
+          <section id="works" tabIndex={-1} className="relative mx-auto max-w-[90rem] scroll-mt-20 px-5 pb-20 pt-7 md:px-8 md:pt-24">
             <Reveal>
               <div className="flex items-end justify-between gap-6">
                 <div>
@@ -671,15 +661,15 @@ export default function HomeClient({
               </div>
             </Reveal>
 
-            {tags.length > 0 && (
+            {works.length > 0 && (
               <m.div
                 initial={{ opacity: 0, y: 28 }}
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, margin: "-60px" }}
                 transition={{ duration: 0.85, delay: 0.08, ease: EASE_OUT }}
-                className="home-control-surface relative z-40 mt-9 flex flex-wrap items-center gap-2 rounded-[24px] p-2 md:rounded-full"
+                className="home-control-surface relative z-40 mt-5 flex flex-wrap items-center gap-2 rounded-[24px] p-2 md:mt-9 md:rounded-full"
               >
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div role="group" aria-label="作品分类" className="flex min-w-0 flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
                     <button
                       type="button"
                       onClick={() => setActiveTag(null)}
@@ -711,7 +701,7 @@ export default function HomeClient({
                     ))}
                   </div>
                   <span className="flex-1" />
-                  <div className="chip relative flex rounded-full p-1">
+                  <div role="group" aria-label="作品排序" className="chip relative flex rounded-full p-1">
                     {SORT_OPTIONS.map((option) => (
                       <button
                         key={option.value}
@@ -776,7 +766,7 @@ export default function HomeClient({
                     </button>
                   )}
                 </div>
-              ) : filtered.length === 0 ? (
+              ) : sorted.length === 0 ? (
                 <div className="panel rounded-[10px] px-8 py-20 text-center">
                   <p className="meta-label tracking-[0.3em]!">「{activeTag}」下还没有作品</p>
                   <button
@@ -797,14 +787,12 @@ export default function HomeClient({
                     return (
                       <m.div
                         key={work.id}
-                        layout
-                        initial={{ opacity: 0, y: 36, scale: 0.98 }}
-                        whileInView={{ opacity: 1, y: 0, scale: 1 }}
-                        viewport={{ once: true, margin: "-40px" }}
-                        transition={{ duration: 0.7, ease: EASE_OUT }}
+                        layout={animateGrid && !reduceMotion && !isCoarsePointer}
+                        initial={false}
+                        transition={{ duration: 0.45, ease: EASE_OUT }}
                         className={`${spanClass} ${i % 3 === 1 ? "md:mt-20" : i % 3 === 2 ? "md:mt-8" : ""}`}
                       >
-                        <WorkCard work={work} index={i} priority={i < 3} />
+                        <WorkCard work={work} index={i} priority={i < 3} rememberCard={rememberCard} />
                       </m.div>
                     );
                   })}

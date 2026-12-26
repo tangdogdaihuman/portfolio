@@ -425,7 +425,10 @@ test("只有封面的旧作品会把视频显示为可播放媒体", async ({ ba
 
     const detail = await request.get(`/work/${workId}`);
     expect(detail.status()).toBe(200);
-    expect(await detail.text()).toContain(`<video src="${videoUrl}#t=0.5"`);
+    const html = await detail.text();
+    expect(html).toContain("动态演示");
+    expect(html).toContain("/og-default.jpg");
+    expect(html).not.toContain("<video");
   } finally {
     if (workId) await api.delete(`/api/works/${workId}`);
     await api.dispose();

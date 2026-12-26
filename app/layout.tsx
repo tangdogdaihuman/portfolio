@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
-import AuroraCanvas from "@/components/aurora-canvas";
 import SmoothScroll from "@/components/smooth-scroll";
 import GlassCursor from "@/components/cursor";
 
@@ -87,7 +86,6 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-bg text-text antialiased">
-        <AuroraCanvas />
         <SmoothScroll />
         <GlassCursor />
         {children}

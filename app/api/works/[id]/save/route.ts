@@ -9,6 +9,8 @@ import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { writeAuditLog } from "@/lib/audit-log";
 import { fail, ok } from "@/lib/api-response";
 import { readJsonBody } from "@/lib/request-body";
+import { publishDraft } from "@/lib/work-drafts";
+import { containsDraftMedia } from "@/lib/work-media";
 import { enqueueR2DeleteInTransaction, processR2DeleteJobs } from "@/lib/r2-delete-jobs";
 import {
   descriptionField,
@@ -22,6 +24,8 @@ import {
 import {
   collectRemovedImageUrls,
   findCoverImage,
+  preserveImageIds,
+  prepareLegacyMediaChange,
   replaceWorkImagesInTransaction,
   type PreparedWorkImage,
 } from "@/lib/work-images-replace";
@@ -63,6 +67,9 @@ export async function PUT(
     const { id: workId } = await params;
     const body = await readJsonBody(req);
     if (!body.ok) return body.response;
+    if (body.data && typeof body.data === "object" && "draftId" in body.data) {
+      return await publishDraft(req, body.data, workId);
+    }
     const parsed = saveSchema.safeParse(body.data);
     if (!parsed.success) {
       return fail("BAD_REQUEST", "Invalid save payload", 400, parsed.error.flatten());
@@ -81,6 +88,9 @@ export async function PUT(
     if (!cover) {
       return fail("BAD_REQUEST", "Cover image must be included in images", 400);
     }
+    if (await containsDraftMedia([data, ...images])) {
+      return fail("BAD_REQUEST", "请从作品编辑页发布草稿素材", 400);
+    }
 
     const transaction = await db.transaction("write");
     let removedUrls: string[] = [];
@@ -89,7 +99,7 @@ export async function PUT(
 
     try {
       const current = await transaction.execute({
-        sql: "SELECT updated_at, image_url, thumb_url FROM works WHERE id = ?",
+        sql: "SELECT updated_at, image_url, thumb_url, presentation FROM works WHERE id = ?",
         args: [workId],
       });
       if (current.rows.length === 0) {
@@ -102,9 +112,14 @@ export async function PUT(
       }
 
       const existing = await transaction.execute({
-        sql: "SELECT image_url, thumb_url FROM work_images WHERE work_id = ?",
+        sql: "SELECT id, image_url, thumb_url FROM work_images WHERE work_id = ? ORDER BY sort_order, created_at",
         args: [workId],
       });
+      const removed = preserveImageIds(existing.rows, images);
+      if (!await prepareLegacyMediaChange(transaction, workId, current.rows[0].presentation, removed)) {
+        await transaction.rollback();
+        return fail("CONFLICT", "请在新版编辑页处理关联素材后再发布", 409);
+      }
       previousCount = existing.rows.length;
       removedUrls = collectRemovedImageUrls(
         existing.rows as Array<Record<string, unknown>>,

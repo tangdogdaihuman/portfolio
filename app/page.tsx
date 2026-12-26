@@ -2,6 +2,7 @@ import { unstable_cache } from "next/cache";
 import type { Section } from "@/lib/types";
 import db from "@/lib/db";
 import HomeClient from "@/components/home-client";
+import AuroraCanvas from "@/components/aurora-canvas";
 import VisitTracker from "@/components/visit-tracker";
 import { getHomeWorks } from "@/lib/home-works";
 
@@ -32,6 +33,7 @@ export default async function HomePage() {
   const [meta, works] = await Promise.all([getMeta(), getHomeWorks()]);
   return (
     <>
+      <AuroraCanvas />
       <VisitTracker />
       <HomeClient
         initialIntro={meta.intro}

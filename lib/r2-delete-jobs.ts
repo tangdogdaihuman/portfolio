@@ -40,6 +40,8 @@ async function findReferencedR2Keys(keys: Set<string>, executor: Pick<Client, "e
             UNION ALL SELECT thumb_url FROM works
             UNION ALL SELECT image_url FROM work_images
             UNION ALL SELECT thumb_url FROM work_images
+            UNION ALL SELECT json_extract(value, '$.imageUrl') FROM work_drafts, json_each(content, '$.assets')
+            UNION ALL SELECT json_extract(value, '$.thumbUrl') FROM work_drafts, json_each(content, '$.assets')
           ) AS media
           ${candidateFilter}`,
     args: canFilter ? [JSON.stringify(fileNames)] : [],
@@ -144,6 +146,13 @@ export async function processR2DeleteJobs(limit = 5, executor: Pick<Client, "exe
       }
       if (deletable.length > 0) {
         await deleteFromR2(deletable);
+        const deletedKeys = deletable.map((url) => keysByUrl.get(url)).filter(Boolean);
+        if (deletedKeys.length) {
+          await executor.execute({
+            sql: "DELETE FROM work_draft_media WHERE original_key IN (SELECT value FROM json_each(?)) AND thumb_key IN (SELECT value FROM json_each(?))",
+            args: [JSON.stringify(deletedKeys), JSON.stringify(deletedKeys)],
+          });
+        }
       }
       await executor.execute({ sql: "DELETE FROM r2_delete_jobs WHERE id = ?", args: [id] });
       summary.succeeded += 1;

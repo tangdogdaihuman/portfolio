@@ -83,7 +83,7 @@ test("移动端灯箱可通过按钮切换，视频仅显示播放控制", async
   }
 });
 
-test("详情页远处图片滑到附近后才请求且可点开", async ({ page, baseURL }) => {
+test("缩略条滑到远处才加载，选中后点主图打开原件", async ({ page, baseURL }) => {
   const api = await newAdminApi(baseURL!);
   const fixtureUrl = "https://example.com/gallery-fixture";
   const images = Array.from({ length: 8 }, (_, index) => ({
@@ -106,7 +106,7 @@ test("详情页远处图片滑到附近后才请求且可点开", async ({ page,
     });
     await page.goto(work.path);
     const firstImage = page.getByRole("button", { name: /第 1 个媒体/ }).locator("img");
-    const lastTrigger = page.getByRole("button", { name: /第 8 个媒体/ });
+    const lastTrigger = page.getByRole("button", { name: /选择第 8 项图片/ });
     await expect(firstImage).toHaveJSProperty("naturalWidth", 800);
     await expect(lastTrigger.locator("img")).toHaveCount(0);
     expect(requests).not.toContain(images[7].thumbUrl);
@@ -116,6 +116,10 @@ test("详情页远处图片滑到附近后才请求且可点开", async ({ page,
     await thumbnailRequest;
     await expect(lastTrigger.locator("img")).toHaveJSProperty("naturalWidth", 800);
     await lastTrigger.click();
+    const active = page.getByRole("button", { name: /第 8 个媒体/ });
+    await expect(active.locator("img")).toHaveAttribute("src", images[7].thumbUrl);
+    expect(requests.filter((url) => url.includes("/full-"))).toHaveLength(0);
+    await active.click();
     await expect(page.getByRole("dialog").locator("[data-gallery-slide='7'] img")).toHaveAttribute("src", images[7].imageUrl);
   } finally {
     if (id) await api.delete(`/api/works/${id}`);
@@ -153,4 +157,103 @@ test("关闭会话储存时访客统计不会触发前台脚本错误", async ({
   await page.goto("/");
   expect((await visit).postDataJSON()).toMatchObject({ path: "/" });
   expect(errors).toEqual([]);
+});
+
+test("演示只在点击后请求，慢网和失败可重试，Esc 关闭后恢复焦点", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const work = await createWork(api, [image, video]);
+  let requests = 0;
+  let resume: () => void = () => {};
+  const pending = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route(video.imageUrl, async (route) => {
+    requests++;
+    await pending;
+    await route.fulfill({ status: 503 });
+  });
+  try {
+    await page.goto(work.path);
+    const trigger = page.getByRole("button", { name: "动态演示", exact: true });
+    await expect(trigger).toBeInViewport();
+    await expect(page.locator("video")).toHaveCount(0);
+    expect(requests).toBe(0);
+    await trigger.click();
+    await expect(page.getByText("正在加载视频…")).toBeVisible();
+    resume();
+    await expect(page.getByText("视频加载失败")).toBeVisible();
+    const failed = requests;
+    await page.getByRole("button", { name: "重新播放" }).click();
+    await expect.poll(() => requests).toBeGreaterThan(failed);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("video")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  } finally {
+    resume();
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
+});
+
+test("预览图与原件请求失败时可分别重试，画廊不丢失", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const media = {
+    imageUrl: "https://example.test/error-original.png",
+    thumbUrl: "https://example.test/error-thumb.webp", mediaType: "image",
+  };
+  const work = await createWork(api, [media]);
+  const attempted = new Set<string>();
+  const recovered = new Set<string>();
+  await page.route("https://example.test/error-*", (route) => {
+    const url = route.request().url();
+    attempted.add(url);
+    if (!recovered.has(url)) return route.abort();
+    return route.fulfill({ contentType: "image/gif", body: Buffer.from(image.imageUrl.split(",")[1], "base64") });
+  });
+  try {
+    await page.goto(work.path);
+    await expect(page.getByText("预览加载失败，点击查看原图")).toBeVisible();
+    recovered.add(media.thumbUrl);
+    await page.getByRole("button", { name: "重试加载", exact: true }).click();
+    const hero = page.locator("[data-work-hero] img");
+    await expect.poll(() => hero.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    expect(attempted.has(media.imageUrl)).toBe(false);
+    const trigger = page.locator(".folio-open");
+    await trigger.click();
+    await expect(page.getByText("原图加载失败")).toBeVisible();
+    recovered.add(media.imageUrl);
+    await page.getByRole("button", { name: "重新加载原图" }).click();
+    const full = page.getByRole("dialog").locator("img");
+    await expect(full).toHaveAttribute("src", media.imageUrl);
+    await expect.poll(() => full.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  } finally {
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
+});
+
+test("长中文与连续英文在窄屏和双主题下不溢出，简介可完整展开", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const work = await createWork(api, [image, image]);
+  const title = "服装结构与角色造型".repeat(5) + "MaterialStudy".repeat(8);
+  const description = "第一段\n第二段\n第三段\n" + "完整保留所有说明".repeat(30);
+  try {
+    expect((await api.put(`/api/works/${work.id}`, {
+      data: { title, description, tags: ["x".repeat(40)], software: ["LONG".repeat(10)] },
+    })).status()).toBe(200);
+    await page.goto(work.path);
+    await expect(page.locator("h1")).toHaveText(title);
+    await expect(page.locator(".folio-intro p")).not.toHaveText(description);
+    await page.getByRole("button", { name: "展开完整简介" }).click();
+    await expect(page.locator(".folio-intro p")).toHaveText(description);
+    for (const width of [320, 390, 820, 1400]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.locator("[data-theme-toggle]").click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await page.locator(".folio").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
 });

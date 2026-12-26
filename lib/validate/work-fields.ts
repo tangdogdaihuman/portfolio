@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workMediaKey } from "@/lib/upload-policy";
 
 export const MAX_TITLE_LENGTH = 200;
 export const MAX_DESCRIPTION_LENGTH = 20000;
@@ -39,7 +40,8 @@ export const urlField = z
     } catch {
       return false;
     }
-  }, "Unsupported URL protocol");
+  }, "Unsupported URL protocol")
+  .or(z.string().max(MAX_URL_LENGTH).refine((url) => workMediaKey(url) !== null));
 export const workDateField = z.string().max(MAX_WORK_DATE_LENGTH);
 export const fileSizeField = z.number().int().nonnegative().max(MAX_FILE_SIZE_BYTES);
 export const sizeWeightField = z.number().min(0.5).max(2);

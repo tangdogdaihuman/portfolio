@@ -1,8 +1,75 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HomeWork, Section } from "@/lib/types";
+import { readBrowse, rememberBrowse, type SortMode } from "@/lib/portfolio-browse";
 
 const WORKS_REFRESH_MIN_INTERVAL = 30000;
 const META_REFRESH_MIN_INTERVAL = 600000;
+
+export function usePortfolioBrowse(works: HomeWork[]) {
+  const [activeTag, setActiveTag] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState<SortMode>("default");
+  const [animateGrid, setAnimateGrid] = useState(false);
+
+  useEffect(() => {
+    const saved = readBrowse();
+    if (!saved || !works.length) return;
+    if (!history.state?.portfolioReturn && location.hash !== "#works" && saved.destination !== "works") {
+      rememberBrowse(null);
+      return;
+    }
+    let frame = 0;
+    let observer: ResizeObserver | undefined;
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+    const go = (y: number) => {
+      if (window.__lenis) window.__lenis.scrollTo(y, { immediate: true, force: true });
+      else window.scrollTo({ top: y, behavior: "instant" });
+    };
+    frame = requestAnimationFrame(() => {
+      setActiveTag(works.some((work) => saved.tag && work.tags.includes(saved.tag)) ? saved.tag : null);
+      setSortMode(saved.sort);
+      frame = requestAnimationFrame(() => {
+        rememberBrowse(null);
+        const card = Array.from(document.querySelectorAll<HTMLElement>("[data-work-id]")).find(
+          (item) => item.dataset.workId === saved.origin
+        );
+        if (!card) {
+          go(saved.scroll);
+          return;
+        }
+        const align = () => go(window.scrollY + card.getBoundingClientRect().top - saved.offset);
+        card.focus({ preventScroll: true });
+        align();
+        observer = new ResizeObserver(align);
+        const area = document.getElementById("works");
+        if (area) observer.observe(area);
+      });
+    });
+    const timer = window.setTimeout(stop, 1800);
+    const events = ["wheel", "pointerdown", "touchstart", "keydown"];
+    events.forEach((event) => window.addEventListener(event, stop, { once: true, passive: true }));
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+      events.forEach((event) => window.removeEventListener(event, stop));
+    };
+  }, [works]);
+
+  const rememberCard = (card: HTMLAnchorElement, id: string) => {
+    rememberBrowse({
+      tag: activeTag, sort: sortMode, origin: id, destination: id,
+      scroll: window.scrollY, offset: card.getBoundingClientRect().top,
+    });
+    history.replaceState({ ...history.state, portfolioReturn: true }, "");
+  };
+  return {
+    activeTag, sortMode, animateGrid, rememberCard,
+    setActiveTag: (tag: string | null) => { setAnimateGrid(true); setActiveTag(tag); },
+    setSortMode: (sort: SortMode) => { setAnimateGrid(true); setSortMode(sort); },
+  };
+}
 
 export function useHomeDataRefresh({
   initialIntro,
@@ -65,7 +132,7 @@ export function useHomeDataRefresh({
     }
 
     try {
-      const worksRes = await fetch("/api/works");
+      const worksRes = await fetch("/api/works", { credentials: "omit" });
       if (!worksRes.ok) throw new Error("refresh failed");
 
       const nextWorks = (await worksRes.json()) as HomeWork[];

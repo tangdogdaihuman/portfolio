@@ -116,6 +116,33 @@ test("首页筛选与排序可以叠加生效", async ({ page }) => {
   await expect.poll(() => ownTitlesInOrder(page)).toEqual([titleB, titleC, titleA]);
 });
 
+test("从筛选后的卡片连续浏览，返回作品集保留分类、排序、原卡片焦点和位置", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#works");
+  await tagButton(page, tagY).click();
+  await sortButton(page, "最新").click();
+  await expect.poll(() => ownTitlesInOrder(page)).toEqual([titleB, titleC]);
+  const origin = page.getByRole("link", { name: titleB, exact: true });
+  await origin.evaluate((item) => item.scrollIntoView({ block: "center", behavior: "instant" }));
+  const top = await origin.evaluate((item) => item.getBoundingClientRect().top);
+  await origin.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(titleB);
+  await page.locator(".folio-next").filter({ hasText: titleC }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(titleC);
+  await expect(page.locator(".folio-next")).toContainText(titleB);
+  await page.locator(".folio-nav .folio-back").click();
+  await expect(tagButton(page, tagY)).toHaveAttribute("aria-pressed", "true");
+  await expect(sortButton(page, "最新")).toHaveAttribute("aria-pressed", "true");
+  await expect(origin).toBeFocused();
+  await expect.poll(() => origin.evaluate((item, y) => Math.abs(item.getBoundingClientRect().top - y), top)).toBeLessThan(10);
+  await origin.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(titleB);
+  await page.goBack();
+  await expect.poll(() => ownTitlesInOrder(page)).toEqual([titleB, titleC]);
+  await expect(sortButton(page, "最新")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("作品刷新失败时仍能更新首页介绍并保留栏目折叠状态", async ({ page }) => {
   const initialTime = Date.now();
   const refreshInterval = 11 * 60 * 1000;

@@ -5,10 +5,10 @@ import { requireAuth } from "@/lib/auth";
 import { fail, ok } from "@/lib/api-response";
 import { enqueueR2Delete, processR2DeleteJobs } from "@/lib/r2-delete-jobs";
 import { readJsonBody } from "@/lib/request-body";
-import { MAX_CLEANUP_URLS } from "@/lib/upload-policy";
+import { MAX_CLEANUP_URLS, workMediaKey } from "@/lib/upload-policy";
 
 const cleanupSchema = z.object({
-  urls: z.array(z.string().url()).max(MAX_CLEANUP_URLS),
+  urls: z.array(z.string().url().or(z.string().refine((url) => Boolean(workMediaKey(url))))).max(MAX_CLEANUP_URLS),
 });
 
 export async function POST(req: NextRequest) {
