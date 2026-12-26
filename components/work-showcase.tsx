@@ -14,7 +14,7 @@ import "./work-showcase.css";
 const pad = (n: number) => String(n).padStart(2, "0");
 
 export function WorkIcon({ icon, size = 18 }: {
-  icon: "back" | "next" | "down" | "zoom" | "play" | "grid" | "plus" | "minus";
+  icon: "back" | "next" | "down" | "zoom" | "play" | "grid" | "plus" | "minus" | "left" | "right";
   size?: number;
 }) {
   const paths = {
@@ -26,6 +26,8 @@ export function WorkIcon({ icon, size = 18 }: {
     grid: "M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z",
     plus: "M4 12h16M12 4v16",
     minus: "M4 12h16",
+    left: "m15 5-7 7 7 7",
+    right: "m9 5 7 7-7 7",
   };
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill={icon === "play" ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -93,6 +95,22 @@ function MediaTrigger({ onActivate, ...link }: ComponentPropsWithRef<"a"> & {
   );
 }
 
+function GalleryArrow({ strip, direction, disabled, onStep }: {
+  strip?: boolean;
+  direction: -1 | 1;
+  disabled?: boolean;
+  onStep: (direction: -1 | 1) => void;
+}) {
+  const left = direction === -1;
+  const label = strip ? (left ? "向左滚动缩略图" : "向右滚动缩略图") : (left ? "上一张主图" : "下一张主图");
+  return (
+    <button type="button" className={strip ? "folio-scroll" : "folio-step"} aria-label={label}
+      data-side={left ? "left" : "right"} disabled={disabled} onClick={() => onStep(direction)}>
+      <WorkIcon icon={left ? "left" : "right"} size={strip ? 17 : 22} />
+    </button>
+  );
+}
+
 function ImageStage({ current, src, title, index, onOpen }: {
   current: WorkAsset;
   src: string;
@@ -104,7 +122,7 @@ function ImageStage({ current, src, title, index, onOpen }: {
   const [retry, setRetry] = useState(0);
   const video = current.mediaType === "video";
   return (
-    <div className="folio-image" data-work-hero>
+    <>
       <MediaTrigger
         href={current.imageUrl}
         className={video ? "folio-open" : "folio-open cursor-zoom-in"}
@@ -126,7 +144,7 @@ function ImageStage({ current, src, title, index, onOpen }: {
           重试加载
         </button>
       )}
-    </div>
+    </>
   );
 }
 
@@ -163,6 +181,8 @@ export default function WorkShowcase({ id, content, projects, preview = false, f
   const [all, setAll] = useState(false);
   const [jump, setJump] = useState<PreviewFocus>();
   const strip = useRef<HTMLDivElement>(null);
+  const [edge, setEdge] = useState<"fit" | "start" | "middle" | "end" | null>(null);
+  const scrollable = edge !== null && edge !== "fit";
   const { gallery, hero, video } = gallerySelection(content);
   const picks = gallery.filter((asset) => asset.featured || asset.id === hero?.id);
   const choice = picks.length > 1 && picks.length < gallery.length;
@@ -200,11 +220,44 @@ export default function WorkShowcase({ id, content, projects, preview = false, f
 
   useEffect(() => {
     const row = strip.current;
-    const target = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (!row || !target) return;
-    const left = target.offsetLeft - (row.clientWidth - target.clientWidth) / 2;
-    row.scrollTo({ left, behavior: "instant" });
-  }, [current?.id, all]);
+    const frame = row?.parentElement;
+    if (!row || !frame) return;
+    const measure = () => {
+      const remaining = row.scrollWidth - row.clientWidth - row.scrollLeft;
+      if (row.scrollWidth <= frame.clientWidth + 1) setEdge("fit");
+      else if (row.scrollLeft <= 1) setEdge("start");
+      else setEdge(remaining <= 1 ? "end" : "middle");
+    };
+    const observer = new ResizeObserver(() => {
+      const target = row.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (target) {
+        const left = target.offsetLeft - (row.clientWidth - target.clientWidth) / 2;
+        row.scrollTo({ left, behavior: "instant" });
+      }
+      measure();
+    });
+    observer.observe(row);
+    row.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      row.removeEventListener("scroll", measure);
+    };
+  }, [current?.id, all, shown.length]);
+
+  function stepMedia(direction: -1 | 1) {
+    const to = (shown.indexOf(current) + direction + shown.length) % shown.length;
+    setSelection(shown[to].id);
+  }
+
+  function scrollThumbs(direction: -1 | 1) {
+    const row = strip.current;
+    if (!row) return;
+    const overlap = Math.min(row.firstElementChild?.clientWidth ?? 0, row.clientWidth / 2);
+    row.scrollBy({
+      left: direction * (row.clientWidth - overlap),
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+  }
 
   function follow(destination: string) {
     if (!preview) rememberBrowse(browse ? { ...browse, destination } : null);
@@ -262,16 +315,28 @@ export default function WorkShowcase({ id, content, projects, preview = false, f
               </header>
               <figure className="folio-gallery" data-wide={Boolean(project?.versions?.length)}>
                 {current ? (
-                  <ImageStage key={current.id + current.thumbUrl} current={current} src={posterFor(current, content)}
-                    title={content.title} index={index} onOpen={(trigger) => open(index, trigger)} />
+                  <div className="folio-image" data-work-hero>
+                    <ImageStage key={current.id + current.thumbUrl} current={current} src={posterFor(current, content)}
+                      title={content.title} index={index} onOpen={(trigger) => open(index, trigger)} />
+                    {shown.length > 1 && edge !== null && (
+                      <>
+                        <GalleryArrow direction={-1} onStep={stepMedia} />
+                        <GalleryArrow direction={1} onStep={stepMedia} />
+                      </>
+                    )}
+                  </div>
                 ) : preview && <div className="folio-image folio-empty">选择图片或视频后，这里会显示首图</div>}
                 {gallery.length > 1 && (
                   <div className="folio-rail">
-                    <div ref={strip} className="folio-thumbs" role="group" aria-label="切换作品视图" onKeyDown={keySelect}>
-                      {shown.map((asset, slot) => (
-                        <Thumb key={asset.id} asset={asset} src={posterFor(asset, content)} selected={asset.id === current.id}
-                          index={gallery.indexOf(asset)} initial={slot < 4} onPick={() => setSelection(asset.id)} />
-                      ))}
+                    <div className="folio-strip">
+                      {scrollable && <GalleryArrow strip direction={-1} disabled={edge === "start"} onStep={scrollThumbs} />}
+                      <div ref={strip} className="folio-thumbs" role="group" aria-label="切换作品视图" onKeyDown={keySelect}>
+                        {shown.map((asset, slot) => (
+                          <Thumb key={asset.id} asset={asset} src={posterFor(asset, content)} selected={asset.id === current.id}
+                            index={gallery.indexOf(asset)} initial={slot < 4} onPick={() => setSelection(asset.id)} />
+                        ))}
+                      </div>
+                      {scrollable && <GalleryArrow strip direction={1} disabled={edge === "end"} onStep={scrollThumbs} />}
                     </div>
                     {choice && (
                       <button type="button" className="folio-all" aria-expanded={all}

@@ -175,6 +175,85 @@ test("缩略条滑到远处才加载，选中后点主图打开原件", async ({
   }
 });
 
+test("主图悬停显示箭头，切换后可移出隐藏，键盘操作不丢焦点", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const work = await createWork(api, [image, image, image]);
+  try {
+    await page.setViewportSize({ width: 1400, height: 840 });
+    await page.goto(work.path);
+    const stage = page.locator("[data-work-hero]");
+    const prev = stage.getByRole("button", { name: "上一张主图" });
+    const next = stage.getByRole("button", { name: "下一张主图" });
+    const active = page.locator('.folio-thumb[aria-pressed="true"]');
+    await expect(next).toHaveCSS("opacity", "0");
+    await stage.hover();
+    await expect(prev).toHaveCSS("opacity", "1");
+    await expect(next).toHaveCSS("opacity", "1");
+    await next.click();
+    await expect(active).toHaveAccessibleName(/选择第 2 项图片/);
+    await expect(stage.locator(".folio-open")).toHaveAccessibleName(/第 2 个媒体/);
+    await expect(page.locator(".folio-gallery figcaption")).toContainText("02 / 03");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await prev.click();
+    await expect(active).toHaveAccessibleName(/选择第 1 项图片/);
+    await page.mouse.move(3, 3);
+    await expect(prev).toHaveCSS("opacity", "0");
+    await expect(next).toHaveCSS("opacity", "0");
+    await stage.locator(".folio-open").focus();
+    await page.keyboard.press("Tab");
+    await expect(prev).toBeFocused();
+    await expect(prev).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Enter");
+    await expect(active).toHaveAccessibleName(/选择第 3 项图片/);
+    await expect(prev).toBeFocused();
+    await next.press("Space");
+    await expect(active).toHaveAccessibleName(/选择第 1 项图片/);
+    await expect(page.locator(".folio-rail button")).toHaveCount(0);
+  } finally {
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
+});
+
+test("触屏可直接点主图箭头，缩略栏溢出时可独立翻动且保留原图", async ({ browser, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const work = await createWork(api, Array.from({ length: 14 }, () => image));
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
+  try {
+    await page.goto(new URL(work.path, baseURL).href);
+    const rail = page.locator(".folio-thumbs");
+    const left = page.getByRole("button", { name: "向左滚动缩略图" });
+    const right = page.getByRole("button", { name: "向右滚动缩略图" });
+    const next = page.getByRole("button", { name: "下一张主图" });
+    const active = page.locator('.folio-thumb[aria-pressed="true"]');
+    await expect(next).toHaveCSS("opacity", "1");
+    await expect(left).toBeDisabled();
+    await expect(right).toBeEnabled();
+    await right.tap();
+    await expect.poll(() => rail.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    await expect(left).toBeEnabled();
+    await expect(active).toHaveAccessibleName(/选择第 1 项图片/);
+    await left.tap();
+    await expect(left).toBeDisabled();
+    await rail.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    await expect(right).toBeDisabled();
+    await expect(left).toBeEnabled();
+    await next.tap();
+    await expect(active).toHaveAccessibleName(/选择第 2 项图片/);
+    await expect(active).toBeInViewport();
+    await expect(right).toBeEnabled();
+    await page.setViewportSize({ width: 320, height: 690 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+    await page.getByRole("button", { name: "上一张主图" }).tap();
+    await expect(active).toHaveAccessibleName(/选择第 1 项图片/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    await page.close();
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
+});
+
 test("仅含视频的作品分享卡使用有效封面及详情页地址", async ({ page, baseURL }) => {
   const api = await newAdminApi(baseURL!);
   let id = "";
@@ -184,6 +263,7 @@ test("仅含视频的作品分享卡使用有效封面及详情页地址", async
     await page.route("https://example.com/originals/**", (route) => route.abort());
     await page.goto(work.path);
     await expect(page.locator('meta[property="og:url"]')).toHaveAttribute("content", `${baseURL}${work.path}`);
+    await expect(page.locator(".folio-step, .folio-rail")).toHaveCount(0);
     await expect(page.locator('meta[property="og:image"]')).toHaveAttribute("content", `${baseURL}/og-default.jpg`);
     await expect(page.locator('meta[name="twitter:title"]')).toHaveAttribute("content", work.title);
   } finally {

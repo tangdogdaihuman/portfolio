@@ -121,7 +121,7 @@
 .folio-empty { background: var(--paper); color: var(--quiet); font-size: 14px; }
 .folio-open { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; }
 .folio-open img { object-fit: contain; }
-.folio-zoom, .folio-play, .folio-retry {
+.folio-zoom, .folio-play, .folio-retry, .folio-step {
   position: absolute;
   display: grid;
   place-items: center;
@@ -133,11 +133,49 @@
 .folio-zoom { width: 40px; height: 40px; top: 15px; right: 15px; }
 .folio-play { width: 60px; height: 60px; top: 50%; left: 50%; transform: translate(-50%, -50%); }
 .folio-retry { font-size: 13px; bottom: 20%; min-height: 40px; border-radius: 24px; padding-inline: 18px; }
+.folio-step, .folio-scroll {
+  padding: 0;
+  cursor: pointer;
+  transition: opacity 150ms ease, background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.folio-step {
+  width: 42px;
+  height: 42px;
+  top: 50%;
+  transform: translateY(-50%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 16%);
+}
+.folio-step[data-side="left"] { left: 15px; }
+.folio-step[data-side="right"] { right: 15px; }
+.folio-step:is(:hover, :focus-visible) { border-color: #fff; background: rgb(4 7 10 / 88%); }
+@media (hover: hover) and (pointer: fine) {
+  .folio-image:not(:hover):not(:has(:focus-visible)) .folio-step {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
 .folio-rail { display: flex; align-items: center; gap: 10px; margin-top: 11px; }
+.folio-strip { min-width: 0; display: flex; align-items: center; flex: 1; gap: 7px; }
+.folio-scroll {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  color: var(--theme-text);
+  background: var(--paper);
+}
+.folio-scroll:disabled { opacity: 0.35; cursor: default; }
+.folio-scroll:enabled:is(:hover, :focus-visible) { color: var(--ink-blue); border-color: currentColor; }
+.folio-scroll::after, .folio-step::after { content: ""; position: absolute; inset: -6px; }
 .folio-thumbs {
   position: relative;
   display: flex;
   flex: 1;
+  min-width: 0;
   gap: 9px;
   padding: 5px 3px;
   overflow-x: auto;
@@ -167,7 +205,7 @@
   color: #fff;
   border-radius: inherit;
 }
-.folio-all { gap: 6px; color: var(--quiet); font-size: 13px; }
+.folio-all { flex: none; gap: 6px; color: var(--quiet); font-size: 13px; }
 .folio figcaption { color: var(--quiet); font-size: 14px; line-height: 1.6; margin-top: 10px; }
 .folio-gallery figcaption { display: flex; align-items: baseline; gap: 16px; }
 .folio-gallery figcaption > span { font: 12px var(--font-jbmono), monospace; letter-spacing: 0.04em; flex-shrink: 0; }
@@ -303,7 +341,13 @@
   .folio-image { height: min(83cqw, 44svh); min-height: 175px; border-radius: 7px; }
   .folio-gallery[data-wide="true"] .folio-image { height: min(56cqw, 40svh); min-height: 152px; }
   .folio-zoom { width: 36px; height: 36px; top: 9px; right: 9px; }
+  .folio-step { width: 34px; height: 34px; }
+  .folio-step svg { width: 18px; height: 18px; }
+  .folio-step[data-side="left"] { left: 9px; }
+  .folio-step[data-side="right"] { right: 9px; }
   .folio-rail { margin-top: 8px; }
+  .folio-strip { gap: 5px; }
+  .folio-scroll { width: 30px; height: 30px; }
   .folio-thumb { flex-basis: clamp(50px, 13cqw, 78px); aspect-ratio: 1.14; }
   .folio-all { font-size: 12px; }
   .folio figcaption { margin-top: 5px; font-size: 13px; }
