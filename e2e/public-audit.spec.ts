@@ -60,6 +60,49 @@ test("后台更新作品标题后子集外的字仍能显示", async ({ page, ba
   }
 });
 
+test("页面脚本尚未加载时，首图和主演示仍能直接打开对应文件", async ({ browser, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const poster = {
+    imageUrl: "https://example.com/originals/early-full.jpg",
+    thumbUrl: "https://example.com/thumbnails/early-thumb.webp",
+    mediaType: "image",
+  };
+  const work = await createWork(api, [poster, video]);
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const originals: string[] = [];
+  try {
+    await context.route("https://example.com/**", (route) => {
+      const url = route.request().url();
+      if (url.includes("/originals/")) {
+        originals.push(url);
+        return route.fulfill({ contentType: "text/plain", body: "original" });
+      }
+      return route.fulfill({ contentType: "image/gif", body: Buffer.from(image.imageUrl.split(",")[1], "base64") });
+    });
+    const page = await context.newPage();
+    await page.goto(new URL(work.path, baseURL).href);
+    const trigger = page.getByRole("button", { name: "动态演示", exact: true });
+    const hero = page.locator(".folio-open");
+    await expect(trigger).toHaveAttribute("href", video.imageUrl);
+    await expect(hero).toHaveAttribute("href", poster.imageUrl);
+    await expect(page.locator(".folio-thumb img")).toHaveCount(2);
+    expect(originals).toEqual([]);
+    for (const action of [trigger, hero, page.locator(".folio-thumb").last()]) {
+      const opened = context.waitForEvent("page");
+      await action.click();
+      const media = await opened;
+      await media.waitForLoadState();
+      await media.close();
+    }
+    expect(originals).toEqual([video.imageUrl, poster.imageUrl, video.imageUrl]);
+    await expect(page).toHaveURL(new URL(work.path, baseURL).href);
+  } finally {
+    await context.close();
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
+});
+
 test("移动端灯箱可通过按钮切换，视频仅显示播放控制", async ({ page, baseURL }) => {
   const api = await newAdminApi(baseURL!);
   let id = "";
@@ -108,6 +151,11 @@ test("缩略条滑到远处才加载，选中后点主图打开原件", async ({
     const firstImage = page.getByRole("button", { name: /第 1 个媒体/ }).locator("img");
     const lastTrigger = page.getByRole("button", { name: /选择第 8 项图片/ });
     await expect(firstImage).toHaveJSProperty("naturalWidth", 800);
+    await page.locator(".folio-thumb").first().press("ArrowRight");
+    await expect(page.locator(".folio-thumb").nth(1)).toBeFocused();
+    await expect(page.locator(".folio-open img")).toHaveAttribute("src", images[1].thumbUrl);
+    await page.locator(".folio-thumb").first().press("Space");
+    await expect(firstImage).toHaveAttribute("src", images[0].thumbUrl);
     await expect(lastTrigger.locator("img")).toHaveCount(0);
     expect(requests).not.toContain(images[7].thumbUrl);
 
@@ -119,7 +167,7 @@ test("缩略条滑到远处才加载，选中后点主图打开原件", async ({
     const active = page.getByRole("button", { name: /第 8 个媒体/ });
     await expect(active.locator("img")).toHaveAttribute("src", images[7].thumbUrl);
     expect(requests.filter((url) => url.includes("/full-"))).toHaveLength(0);
-    await active.click();
+    await active.press("Space");
     await expect(page.getByRole("dialog").locator("[data-gallery-slide='7'] img")).toHaveAttribute("src", images[7].imageUrl);
   } finally {
     if (id) await api.delete(`/api/works/${id}`);

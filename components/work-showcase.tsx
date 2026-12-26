@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ComponentPropsWithRef, type KeyboardEvent } from "react";
 import ThemeToggle from "@/components/theme-toggle";
 import WorkDetailGallery from "@/components/work-detail-gallery";
 import WorkJournal from "@/components/work-journal";
@@ -34,15 +34,16 @@ export function WorkIcon({ icon, size = 18 }: {
   );
 }
 
-function Thumb({ asset, src, selected, onPick, index }: {
+function Thumb({ asset, src, selected, onPick, index, initial }: {
   asset: WorkAsset;
   src: string;
   selected: boolean;
   onPick: () => void;
   index: number;
+  initial: boolean;
 }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const [nearby, setNearby] = useState(false);
+  const ref = useRef<HTMLAnchorElement>(null);
+  const [nearby, setNearby] = useState(initial);
   useEffect(() => {
     if (selected || nearby || !ref.current) return;
     if (!window.IntersectionObserver) {
@@ -59,17 +60,36 @@ function Thumb({ asset, src, selected, onPick, index }: {
     return () => observer.disconnect();
   }, [selected, nearby]);
   return (
-    <button
+    <MediaTrigger
       ref={ref}
-      type="button"
+      href={asset.imageUrl}
       className="folio-thumb"
       aria-pressed={selected}
       aria-label={`选择第 ${index + 1} 项${asset.mediaType === "video" ? "视频" : "图片"} ${asset.caption}`}
-      onClick={onPick}
+      onActivate={onPick}
     >
-      {(nearby || selected) && <Image src={src} alt="" fill unoptimized draggable={false} />}
+      {(nearby || selected) && <Image src={src} alt="" fill unoptimized draggable={false} fetchPriority="low" />}
       {asset.mediaType === "video" && <span><WorkIcon icon="play" size={15} /></span>}
-    </button>
+    </MediaTrigger>
+  );
+}
+
+function MediaTrigger({ onActivate, ...link }: ComponentPropsWithRef<"a"> & {
+  href: string;
+  onActivate: (trigger: HTMLElement) => void;
+}) {
+  return (
+    <a {...link} target="_blank" rel="noopener noreferrer" role="button"
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onActivate(event.currentTarget);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== " ") return;
+        event.preventDefault();
+        if (!event.repeat) onActivate(event.currentTarget);
+      }} />
   );
 }
 
@@ -85,11 +105,12 @@ function ImageStage({ current, src, title, index, onOpen }: {
   const video = current.mediaType === "video";
   return (
     <div className="folio-image" data-work-hero>
-      <button
-        type="button"
+      <MediaTrigger
+        href={current.imageUrl}
         className={video ? "folio-open" : "folio-open cursor-zoom-in"}
         aria-label={`${video ? "播放" : "查看"}${title}第 ${index + 1} 个媒体`}
-        onClick={(event) => onOpen(event.currentTarget)}
+        aria-haspopup="dialog"
+        onActivate={onOpen}
       >
         {!failed && (
           <Image key={retry} src={src} alt={current.alt || current.caption || title} fill
@@ -99,7 +120,7 @@ function ImageStage({ current, src, title, index, onOpen }: {
         <span className={video ? "folio-play" : "folio-zoom"}>
           <WorkIcon icon={video ? "play" : "zoom"} size={video ? 28 : 18} />
         </span>
-      </button>
+      </MediaTrigger>
       {failed && !video && (
         <button type="button" className="folio-retry" onClick={() => { setFailed(false); setRetry((i) => i + 1); }}>
           重试加载
@@ -192,8 +213,8 @@ export default function WorkShowcase({ id, content, projects, preview = false, f
   function keySelect(event: KeyboardEvent<HTMLDivElement>) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const buttons = event.currentTarget.querySelectorAll("button");
-    const from = Array.from(buttons).indexOf(event.target as HTMLButtonElement);
+    const buttons = event.currentTarget.querySelectorAll<HTMLElement>(".folio-thumb");
+    const from = Array.from(buttons).indexOf(event.target as HTMLElement);
     const to = event.key === "Home" ? 0 : event.key === "End" ? shown.length - 1
       : Math.max(0, Math.min(shown.length - 1, from + (event.key === "ArrowRight" ? 1 : -1)));
     buttons[to]?.focus({ preventScroll: true });
@@ -247,9 +268,9 @@ export default function WorkShowcase({ id, content, projects, preview = false, f
                 {gallery.length > 1 && (
                   <div className="folio-rail">
                     <div ref={strip} className="folio-thumbs" role="group" aria-label="切换作品视图" onKeyDown={keySelect}>
-                      {shown.map((asset) => (
+                      {shown.map((asset, slot) => (
                         <Thumb key={asset.id} asset={asset} src={posterFor(asset, content)} selected={asset.id === current.id}
-                          index={gallery.indexOf(asset)} onPick={() => setSelection(asset.id)} />
+                          index={gallery.indexOf(asset)} initial={slot < 4} onPick={() => setSelection(asset.id)} />
                       ))}
                     </div>
                     {choice && (
@@ -272,10 +293,11 @@ export default function WorkShowcase({ id, content, projects, preview = false, f
                 {content.description && <Intro text={content.description} />}
                 {(video || noteCount > 0) && (
                   <div className="folio-actions">
-                    {video && <button type="button" onClick={(event) => open(gallery.indexOf(video), event.currentTarget)}>
+                    {video && <MediaTrigger href={video.imageUrl} aria-haspopup="dialog"
+                      onActivate={(trigger) => open(gallery.indexOf(video), trigger)}>
                       <WorkIcon icon="play" size={16} />{content.videoLabel}
                       {video.duration > 0 && <span>· {Math.max(1, Math.round(video.duration))} 秒</span>}
-                    </button>}
+                    </MediaTrigger>}
                     {noteCount > 0 && <button type="button" onClick={() => setJump({ noteId: content.notes[0].id })}>
                       制作笔记<WorkIcon icon="down" size={16} />
                     </button>}

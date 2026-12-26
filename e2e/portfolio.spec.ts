@@ -309,7 +309,7 @@ test("作品卡片可直接进入详情并可返回首页作品区", async ({ pa
 test("详情页支持放大和拖拽大图", async ({ page, baseURL }) => {
   await page.goto(`${baseURL}/work/${createdWorkId}`);
 
-  await page.locator("button.cursor-zoom-in").first().click();
+  await page.getByRole("button", { name: /第 1 个媒体/ }).click();
   const viewerImage = page.locator('[data-gallery-slide="0"] img').first();
   await expect(viewerImage).toBeVisible();
 
@@ -611,7 +611,7 @@ test.describe("手机端相册式滑动预览", () => {
 
   test("横向拖拽到中途时会同时露出当前图和下一张", async ({ page, baseURL }) => {
     await page.goto(`${baseURL}/work/${createdWorkId}`);
-    await page.locator("button.cursor-zoom-in").first().click();
+    await page.getByRole("button", { name: /第 1 个媒体/ }).click();
 
     const viewer = page.locator("[data-gallery-viewer]");
     const track = page.locator("[data-gallery-track]");

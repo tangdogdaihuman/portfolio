@@ -36,7 +36,7 @@
 .folio-nav > :last-child { justify-self: end; }
 .folio-brand { font-size: 25px; line-height: 1; letter-spacing: -0.03em; }
 .folio-brand span { color: var(--ink-blue); }
-.folio-back, .folio-next, .folio-all, .folio-actions button, .folio-variants a {
+.folio-back, .folio-next, .folio-all, .folio-actions > :is(button, a), .folio-variants a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -119,7 +119,7 @@
 }
 .light .folio-image { background: #e2e4e7; color: #191c20; }
 .folio-empty { background: var(--paper); color: var(--quiet); font-size: 14px; }
-.folio-open { position: absolute; inset: 0; width: 100%; height: 100%; }
+.folio-open { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; height: 100%; }
 .folio-open img { object-fit: contain; }
 .folio-zoom, .folio-play, .folio-retry {
   position: absolute;
@@ -181,17 +181,17 @@
 .folio-credit { font-size: 15px; font-weight: 550; line-height: 1.8; }
 .folio-credit span { margin-right: 12px; color: var(--ink-blue); font-size: 13px; }
 .folio-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.folio-actions button {
+.folio-actions > :is(button, a) {
   border-radius: 40px;
   border: 1px solid var(--line);
   min-height: 46px;
   padding-inline: 20px;
   font-weight: 600;
 }
-.folio-actions button:first-child { background: var(--theme-accent); color: var(--theme-on-accent); border-color: transparent; }
-.light .folio-actions button:first-child { background: #006da7; }
-.folio-actions button:hover { border-color: var(--ink-blue); background: var(--paper); color: var(--ink-blue); }
-.light .folio-actions button:first-child:hover { color: white; background: #005d8d; }
+.folio-actions > :is(button, a):first-child { background: var(--theme-accent); color: var(--theme-on-accent); border-color: transparent; }
+.light .folio-actions > :is(button, a):first-child { background: #006da7; }
+.folio-actions > :is(button, a):hover { border-color: var(--ink-blue); background: var(--paper); color: var(--ink-blue); }
+.light .folio-actions > :is(button, a):first-child:hover { color: white; background: #005d8d; }
 .folio-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; line-height: 1.8; color: var(--quiet); }
 .folio-meta span + span::before { content: "·"; margin-right: 12px; }
 .folio-journal { border-top: 1px solid var(--line); padding-block: clamp(36px, 4.5cqw, 74px); }
@@ -282,7 +282,7 @@
   .folio-heading { padding-top: 0; }
   .folio-info { gap: 15px; }
   .folio-actions { gap: 8px; }
-  .folio-actions button { font-size: 13px; padding-inline: 14px; min-height: 44px; }
+  .folio-actions > :is(button, a) { font-size: 13px; padding-inline: 14px; min-height: 44px; }
 }
 @container folio (max-width: 740px) {
   .folio-nav, .folio-body { padding-inline: clamp(14px, 4.6cqw, 28px); }
@@ -325,7 +325,7 @@
   .folio-next img { display: none; }
 }
 @container folio (max-width: 360px) {
-  .folio-actions button { font-size: 12px; padding-inline: 10px; gap: 4px; }
+  .folio-actions > :is(button, a) { font-size: 12px; padding-inline: 10px; gap: 4px; }
   .folio-rail { gap: 5px; }
   .folio-thumbs { gap: 7px; }
 }
