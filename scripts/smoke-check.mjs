@@ -108,10 +108,11 @@ async function main() {
 
   const tracked = await request("/api/visits", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Cookie: cookie },
     body: JSON.stringify({ path: "/", referrer: "" }),
   });
-  assert.equal(tracked.res.status, 201, "POST /api/visits should record a visit");
+  assert.equal(tracked.res.status, 200, "POST /api/visits should skip the administrator");
+  assert.equal(tracked.json?.reason, "admin", "Smoke checks must not create a visit");
 
   if (checkRateLimit) {
     let got429 = false;

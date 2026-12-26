@@ -465,6 +465,12 @@ export default function AdminPageClient() {
   };
 
   const selectedTab = tab === "edit" ? "works" : tab;
+  useEffect(() => {
+    if (selectedTab === "visitors") {
+      document.getElementById("admin-tab-visitors")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [selectedTab]);
+
   const worksLoadFeedback = worksStatus === "error" ? (
     <div className="glass mb-4 rounded-2xl p-4 text-sm text-text-muted">
       <p role="alert">作品列表加载失败</p>

@@ -51,6 +51,7 @@ export interface VisitDailyPoint {
   date: string;
   visits: number;
   visitors: number;
+  workVisits: number;
 }
 
 export interface VisitTopPage {
@@ -64,16 +65,24 @@ export interface VisitRecord {
   path: string;
   title: string;
   referrer: string;
-  userAgent: string;
+  network: number | null;
+  device: "电脑" | "手机" | "平板" | "未知设备";
+  platform: string;
+  browser: string;
   createdAt: string;
 }
 
 export interface VisitStats {
+  firstDate: string | null;
   totalVisits: number;
   uniqueVisitors: number;
+  totalWorkVisits: number;
   todayVisits: number;
   todayVisitors: number;
+  todayWorkVisits: number;
   weekVisits: number;
+  weekVisitors: number;
+  weekWorkVisits: number;
   daily: VisitDailyPoint[];
   topPages: VisitTopPage[];
   recent: VisitRecord[];

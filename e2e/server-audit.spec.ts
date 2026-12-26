@@ -5,6 +5,7 @@ import { enqueueR2DeleteInTransaction, processR2DeleteJobs } from "../lib/r2-del
 import { BASE_SCHEMA_SQL } from "../lib/schema";
 import { uploadImageToR2 } from "../lib/upload-client";
 import { newAdminApi } from "./admin-api";
+import { makeSource } from "./work-draft-helpers";
 
 test("R2 cleanup preserves references saved under a legacy media URL", async () => {
   const client = createClient({ url: "file::memory:" });
@@ -164,7 +165,8 @@ test("the first public list read after a write sees the new work", async ({ base
 
 test("a visit from the admin's network is counted without retaining referrer query data", async ({ baseURL, request }) => {
   const api = await newAdminApi(baseURL!);
-  const path = `/work/visit-regression-${Date.now()}`;
+  const work = await makeSource(api, 1);
+  const path = `/work/${work.id}`;
   const referrer = "https://referrer.example.test";
   try {
     const tracked = await request.post("/api/visits", {
@@ -177,6 +179,7 @@ test("a visit from the admin's network is counted without retaining referrer que
     expect(read.status()).toBe(200);
     expect((await read.json()).recent).toContainEqual(expect.objectContaining({ path, referrer }));
   } finally {
+    await api.delete(`/api/works/${work.id}`);
     await api.dispose();
   }
 });

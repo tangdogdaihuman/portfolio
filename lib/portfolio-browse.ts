@@ -41,6 +41,12 @@ export function projectName(id: string, title: string) {
   return { title, subtitle: "" };
 }
 
+export function projectPageTitle(id: string, title: string) {
+  const name = projectName(id, title);
+  const version = VERSIONS.find((item) => item.id === id);
+  return version ? `${name.title} · ${version.label}` : name.title;
+}
+
 export function curateDetail(id: string, draft: WorkDraft, legacy: boolean): WorkDraft {
   const name = projectName(id, draft.title);
   const picks = legacy ? LEGACY_PICKS[id] : undefined;
