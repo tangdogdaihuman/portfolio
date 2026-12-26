@@ -1,1 +1,1 @@
-export const loadMotionFeatures = () => import("framer-motion").then((mod) => mod.domMax);
+export const loadMotionFeatures = () => import("./motion-dom").then((mod) => mod.default);

@@ -31,7 +31,7 @@ export async function writeAuditLog(
   } catch (error) {
     reportApiError({
       scope: "audit.write_failed",
-      message: error instanceof Error ? error.message : "unknown",
+      error,
       path: req.nextUrl.pathname,
     });
   }

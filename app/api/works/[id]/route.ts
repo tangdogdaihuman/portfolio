@@ -158,7 +158,7 @@ export async function PUT(
   } catch (error) {
     reportApiError({
       scope: "works.update.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "更新作品失败", 500);
@@ -183,12 +183,17 @@ export async function DELETE(
 
     try {
       const work = await transaction.execute({
-        sql: "SELECT image_url, thumb_url FROM works WHERE id = ?",
+        sql: "SELECT image_url, thumb_url, updated_at FROM works WHERE id = ?",
         args: [id],
       });
       if (work.rows.length === 0) {
         await transaction.rollback();
         return fail("NOT_FOUND", "Work not found", 404);
+      }
+      const expected = req.headers.get("x-expected-updated-at");
+      if (expected !== null && expected !== work.rows[0].updated_at) {
+        await transaction.rollback();
+        return fail("CONFLICT", "作品已在其他页面更新，本次没有删除，请核对最新内容。", 409);
       }
       if (work.rows[0].image_url) urls.push(work.rows[0].image_url as string);
       if (work.rows[0].thumb_url) urls.push(work.rows[0].thumb_url as string);
@@ -230,7 +235,7 @@ export async function DELETE(
   } catch (error) {
     reportApiError({
       scope: "works.delete.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "删除作品失败", 500);

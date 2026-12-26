@@ -21,7 +21,10 @@ async function request(path, init = {}) {
   if (!headers.has("referer")) {
     headers.set("referer", `${baseUrl}/`);
   }
-  const res = await fetch(`${baseUrl}${path}`, { ...init, headers });
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...init, headers, redirect: method === "GET" && !headers.has("cookie") ? "follow" : "error",
+    signal: AbortSignal.timeout(15000),
+  });
   const text = await res.text();
   let json = null;
   try {
@@ -47,7 +50,7 @@ async function main() {
   }
 
   if (!adminKey) {
-    console.log("smoke: public routes passed; admin tests skipped (ADMIN_KEY missing)");
+    console.log("smoke: public routes passed, admin checks skipped for this target or missing credentials");
     return;
   }
 

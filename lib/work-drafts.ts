@@ -179,7 +179,10 @@ export async function publishDraft(req: NextRequest, input: unknown, existingId?
     const draft = await readDraft(id, tx);
     if (!draft || draft.revision !== revision) return conflict();
     const current = await publicVersion(tx, id);
-    if (draft.synced && current) return { updatedAt: current.updated_at, replay: true };
+    if (draft.synced && current) {
+      if (current.updated_at !== draft.baseUpdatedAt) return conflict();
+      return { updatedAt: current.updated_at, replay: true };
+    }
     if (Boolean(current) !== Boolean(existingId) || (current?.updated_at ?? null) !== draft.baseUpdatedAt ||
       (expectedUpdatedAt ?? null) !== draft.baseUpdatedAt) return conflict();
 

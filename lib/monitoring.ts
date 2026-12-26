@@ -5,6 +5,28 @@ type ErrorPayload = {
   meta?: Record<string, unknown>;
 };
 
+type ApiFailure = Omit<ErrorPayload, "message"> & (
+  | { error: unknown; message?: never }
+  | { message: string; error?: never }
+);
+
+export function errorSummary(error: unknown) {
+  if (!(error instanceof Error)) return "UnknownError";
+  const { name, code, $metadata } = error as Error & {
+    code?: unknown;
+    $metadata?: { httpStatusCode?: unknown };
+  };
+  const status = $metadata?.httpStatusCode;
+  const parts = [/^[A-Za-z]{1,36}(?:Error|Exception)$/.test(name) ? name : "Error"];
+  if (typeof code === "string" && /^(SQLITE_[A-Z_]{1,36}|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)$/.test(code)) {
+    parts.push(code);
+  }
+  if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 600) {
+    parts.push(`HTTP ${status}`);
+  }
+  return parts.join(" ");
+}
+
 type MetricPayload = {
   scope: string;
   value: number;
@@ -33,11 +55,13 @@ function emit(kind: "error" | "metric", payload: ErrorPayload | MetricPayload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(event),
     cache: "no-store",
+    signal: AbortSignal.timeout(3000),
+    redirect: "error",
   }).catch(() => {});
 }
 
-export function reportApiError(payload: ErrorPayload) {
-  emit("error", payload);
+export function reportApiError({ error, message, ...payload }: ApiFailure) {
+  emit("error", { ...payload, message: message ?? errorSummary(error) });
 }
 
 export function reportMetric(payload: MetricPayload) {

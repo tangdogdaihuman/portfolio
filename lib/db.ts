@@ -1,5 +1,5 @@
 import { createClient, Client } from "@libsql/client";
-import { reportMetric } from "@/lib/monitoring";
+import { errorSummary, reportMetric } from "@/lib/monitoring";
 import {
   BASE_SCHEMA_SQL,
   COLUMN_PATCHES,
@@ -80,7 +80,7 @@ async function runMigrationSequence(client: Client) {
     reportMetric({
       scope: "db.migrate.probe_unsupported",
       value: 1,
-      meta: { message: error instanceof Error ? error.message : "unknown" },
+      meta: { message: errorSummary(error) },
     });
     probeRow = null;
   }

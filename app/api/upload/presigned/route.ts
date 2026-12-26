@@ -9,7 +9,7 @@ import { IMMUTABLE_CACHE_CONTROL } from "@/lib/media-url";
 import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { getIdempotencyStore } from "@/lib/idempotency-store";
 import { fail, ok } from "@/lib/api-response";
-import { readJsonBody } from "@/lib/request-body";
+import { PUBLIC_JSON_LIMIT, readJsonBody } from "@/lib/request-body";
 import { formatBytes, getUploadLimitForType, getUploadThumbnailKey, WORK_MEDIA_PREFIX } from "@/lib/upload-policy";
 import { reserveDraftMedia, uploadHeaders } from "@/lib/work-media";
 
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     const unauth = await requireAuth(req);
     if (unauth) return unauth;
 
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, PUBLIC_JSON_LIMIT);
     if (!body.ok) return body.response;
     if (!body.data || typeof body.data !== "object") {
       return fail("BAD_REQUEST", "Invalid upload payload", 400);
@@ -58,9 +58,12 @@ export async function POST(req: NextRequest) {
     const input = body.data as Record<string, unknown>;
     const contentType = input.contentType as string;
     const { fileSize } = input;
-    const requestId = typeof input.requestId === "string" ? input.requestId : "";
+    const requestId = input.requestId ?? "";
+    if (typeof requestId !== "string" || requestId.length > 128) {
+      return fail("BAD_REQUEST", "Invalid request ID", 400);
+    }
     if (!ALLOWED.has(contentType)) {
-      reportMetric({ scope: "upload.presigned.invalid_type", value: 1, path: req.nextUrl.pathname, meta: { contentType } });
+      reportMetric({ scope: "upload.presigned.invalid_type", value: 1, path: req.nextUrl.pathname });
       return fail("BAD_REQUEST", "Invalid file type", 400);
     }
     const limit = getUploadLimitForType(contentType);
@@ -122,7 +125,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     reportApiError({
       scope: "upload.presigned.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "创建上传链接失败", 500);

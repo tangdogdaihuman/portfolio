@@ -1,6 +1,26 @@
 import { expect, test } from "@playwright/test";
 import { ADMIN_SECRET, newAdminApi, toAdminBaseURL } from "./admin-api";
 
+test("兼容旧版无正文删除，但缺失或损坏的 JSON 版本信息不会删栏目", async ({ baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const data = { title: "旧版栏目删除", content: "需要保留的内容" };
+  const created = await api.post("/api/detail-sections", { data });
+  expect(created.status()).toBe(201);
+  const path = "/api/detail-sections/" + (await created.json()).id;
+  try {
+    const headers = { "content-type": "application/json" };
+    for (const payload of ["", "null", "{", "{}"]) {
+      const invalid = await api.delete(path, { headers, data: payload });
+      expect(invalid.status()).toBe(400);
+    }
+    expect((await api.delete(path)).status()).toBe(200);
+    expect((await api.delete(path)).status()).toBe(404);
+  } finally {
+    await api.delete(path, { data });
+    await api.dispose();
+  }
+});
+
 test("另一个会话保存栏目后，本地旧草稿不会覆盖它", async ({ page, baseURL }) => {
   const api = await newAdminApi(baseURL!);
   const title = `栏目冲突 ${Date.now()}`;

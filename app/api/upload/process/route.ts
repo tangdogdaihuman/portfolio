@@ -8,7 +8,7 @@ import { IMMUTABLE_CACHE_CONTROL } from "@/lib/media-url";
 import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { getIdempotencyStore } from "@/lib/idempotency-store";
 import { fail, ok } from "@/lib/api-response";
-import { readJsonBody } from "@/lib/request-body";
+import { PUBLIC_JSON_LIMIT, readJsonBody } from "@/lib/request-body";
 import { formatBytes, getUploadThumbnailKey, MAX_IMAGE_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_BYTES, WORK_MEDIA_PREFIX } from "@/lib/upload-policy";
 import { findDraftMedia, finishDraftMedia } from "@/lib/work-media";
 
@@ -20,15 +20,18 @@ export async function POST(req: NextRequest) {
     const unauth = await requireAuth(req);
     if (unauth) return unauth;
 
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, PUBLIC_JSON_LIMIT);
     if (!body.ok) return body.response;
     if (!body.data || typeof body.data !== "object") {
       return fail("BAD_REQUEST", "Invalid process payload", 400);
     }
     const input = body.data as Record<string, unknown>;
     const originalKey = input.originalKey;
-    const requestId = typeof input.requestId === "string" ? input.requestId : "";
-    const thumbKey = typeof originalKey === "string" ? getUploadThumbnailKey(originalKey) : null;
+    const requestId = input.requestId ?? "";
+    if (typeof requestId !== "string" || requestId.length > 128) {
+      return fail("BAD_REQUEST", "Invalid request ID", 400);
+    }
+    const thumbKey = typeof originalKey === "string" && originalKey.length <= 256 ? getUploadThumbnailKey(originalKey) : null;
     if (typeof originalKey !== "string" || !thumbKey) {
       reportMetric({ scope: "upload.process.invalid_key", value: 1, path: req.nextUrl.pathname });
       return fail("BAD_REQUEST", "Invalid originalKey", 400);
@@ -52,7 +55,7 @@ export async function POST(req: NextRequest) {
     const encryption = reservation?.encryption;
     const urlFor = (key: string) => draft ? WORK_MEDIA_PREFIX + key : publicUrl(key);
     if (thumbKey === originalKey) {
-      const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: originalKey, ...encryption }));
+      const head = await r2.send(new HeadObjectCommand({ Bucket: R2_BUCKET, Key: originalKey, ...encryption }), { abortSignal: req.signal });
       const size = Number(head.ContentLength ?? 0);
       if (reservation && reservation.size !== size) return fail("BAD_REQUEST", "视频未完整上传", 400);
       if (size <= 0 || size > MAX_VIDEO_UPLOAD_BYTES) {
@@ -68,28 +71,35 @@ export async function POST(req: NextRequest) {
     }
 
     const getResponse = await r2.send(
-      new GetObjectCommand({ Bucket: R2_BUCKET, Key: originalKey, ...encryption })
+      new GetObjectCommand({ Bucket: R2_BUCKET, Key: originalKey, ...encryption }),
+      { abortSignal: req.signal }
     );
     if (!getResponse.Body) {
       reportMetric({ scope: "upload.process.empty_original", value: 1, path: req.nextUrl.pathname, meta: { originalKey } });
       return fail("BAD_REQUEST", "Original file is empty or not found", 400);
     }
     if (getResponse.ContentLength && getResponse.ContentLength > MAX_IMAGE_UPLOAD_BYTES) {
+      if ("destroy" in getResponse.Body) getResponse.Body.destroy();
       reportMetric({ scope: "upload.process.too_large", value: 1, path: req.nextUrl.pathname, meta: { originalKey, size: getResponse.ContentLength } });
       return fail("PAYLOAD_TOO_LARGE", `图片过大，限制为 ${formatBytes(MAX_IMAGE_UPLOAD_BYTES)}`, 413);
     }
-    const chunks: Buffer[] = [];
+    const chunks: Uint8Array[] = [];
+    let size = 0;
     for await (const chunk of getResponse.Body as AsyncIterable<Uint8Array>) {
-      chunks.push(Buffer.from(chunk));
+      size += chunk.byteLength;
+      if (size > MAX_IMAGE_UPLOAD_BYTES) {
+        return fail("PAYLOAD_TOO_LARGE", `图片过大，限制为 ${formatBytes(MAX_IMAGE_UPLOAD_BYTES)}`, 413);
+      }
+      if (reservation && size > reservation.size) return fail("BAD_REQUEST", "图片大小与申报不符", 400);
+      chunks.push(chunk);
     }
-    const originalBuffer = Buffer.concat(chunks);
-    if (reservation && reservation.size !== originalBuffer.length) return fail("BAD_REQUEST", "图片未完整上传", 400);
-    if (originalBuffer.length === 0) {
+    if (reservation && reservation.size !== size) return fail("BAD_REQUEST", "图片未完整上传", 400);
+    if (size === 0) {
       reportMetric({ scope: "upload.process.empty_buffer", value: 1, path: req.nextUrl.pathname, meta: { originalKey } });
       return fail("BAD_REQUEST", "Original file is empty", 400);
     }
 
-    const thumbnail = await generateThumbnail(originalBuffer);
+    const thumbnail = await generateThumbnail(Buffer.concat(chunks, size));
     try {
       await r2.send(
         new PutObjectCommand({
@@ -118,7 +128,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     reportApiError({
       scope: "upload.process.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "处理图片失败", 500);

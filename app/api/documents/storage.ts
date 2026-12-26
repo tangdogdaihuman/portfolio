@@ -143,7 +143,7 @@ export async function publishDocument(kind: DocumentKind, uploadId: string): Pro
   try {
     await r2.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: key }), { abortSignal: AbortSignal.timeout(2000) });
   } catch (error) {
-    reportApiError({ scope: "documents.cleanup", message: error instanceof Error ? error.name : "Unknown error" });
+    reportApiError({ scope: "documents.cleanup", error });
   }
 
   return { status: "published", document: { size, updatedAt: updatedAt.toISOString() } };

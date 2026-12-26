@@ -1,11 +1,13 @@
 import type { NextRequest } from "next/server";
+import { isIP } from "node:net";
+
+const PLATFORM_HEADERS = ["x-vercel-forwarded-for", "x-forwarded-for", "x-real-ip"];
 
 export function getClientIp(req: NextRequest): string {
-  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
-  const vercelForwarded = req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
-  if (vercelForwarded) return vercelForwarded;
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (forwarded) return forwarded;
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+  const headers = process.env.VERCEL === "1" ? PLATFORM_HEADERS : [...PLATFORM_HEADERS, "cf-connecting-ip"];
+  for (const name of headers) {
+    const address = req.headers.get(name)?.split(",", 1)[0].trim();
+    if (address && isIP(address)) return address;
+  }
+  return "unknown";
 }

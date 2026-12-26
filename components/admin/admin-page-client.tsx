@@ -2,34 +2,36 @@
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, LazyMotion, m } from "framer-motion";
 import type { Work } from "@/lib/types";
 import ThemeToggle from "@/components/theme-toggle";
 import { EASE_OUT, SPRING_SOFT } from "@/components/reveal";
-import AddWorkForm from "@/components/admin/add-work-form";
 import ConfirmDialog from "@/components/admin/confirm-dialog";
-import DetailSectionsEditor from "@/components/admin/detail-sections-editor";
-import DocumentDownloadPanel from "@/components/admin/document-download-panel";
-import EditWorkForm from "@/components/admin/edit-work-form";
 import IntroForm from "@/components/admin/intro-form";
-import StoragePanel from "@/components/admin/storage-panel";
-import VisitorsPanel from "@/components/admin/visitors-panel";
 import WorkList from "@/components/admin/work-list";
 import type { DraftSummary } from "@/lib/work-content";
 import { loadMotionFeatures } from "@/components/motion-features";
+import { isMainTab, MAIN_TABS, type MainTab, validEditorId } from "@/lib/admin-location";
 
-const MAIN_TABS = ["works", "add", "intro", "detail", "documents", "visitors", "storage"] as const;
+function PanelLoading() {
+  return <p role="status" className="text-sm text-text-muted">正在加载…</p>;
+}
+
+const AddWorkForm = dynamic(() => import("./add-work-form"), { loading: PanelLoading, ssr: false });
+const EditWorkForm = dynamic(() => import("./edit-work-form"), { loading: PanelLoading });
+const DetailSectionsEditor = dynamic(() => import("./detail-sections-editor"), { loading: PanelLoading });
+const DocumentDownloadPanel = dynamic(() => import("./document-download-panel"), { loading: PanelLoading });
+const StoragePanel = dynamic(() => import("./storage-panel"), { loading: PanelLoading });
+const VisitorsPanel = dynamic(() => import("./visitors-panel"), { loading: PanelLoading });
+
 const MAINTENANCE_STORAGE_KEY = "admin:last-maintenance";
 const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
-type MainTab = typeof MAIN_TABS[number];
 type AdminTab = MainTab | "edit";
 type LoadStatus = "loading" | "ready" | "error";
-
-function isMainTab(value: string | null): value is MainTab {
-  return value !== null && MAIN_TABS.includes(value as MainTab);
-}
+type Intro = { content: string; tagline: string; updatedAt?: string };
 
 function expectedVersion(work: Work) {
   return work.updated_at ? { expectedUpdatedAt: work.updated_at } : {};
@@ -45,32 +47,17 @@ function getTabLabel(tab: MainTab) {
   return "容量";
 }
 
-export default function AdminPageClient() {
-  const [tab, setTab] = useState<AdminTab>("works");
-  const [focusedTab, setFocusedTab] = useState<MainTab>("works");
-  const [detailVisited, setDetailVisited] = useState(false);
-  const [documentsVisited, setDocumentsVisited] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draftId, setDraftId] = useState<string>();
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const query = new URLSearchParams(window.location.search);
-      const queryTab = query.get("tab");
-      const id = query.get(queryTab === "edit" ? "work" : "draft");
-      const validId = id && /^[a-zA-Z0-9_-]{1,80}$/.test(id) ? id : undefined;
-      if (queryTab === "edit" && validId) {
-        setEditingId(validId);
-        setTab("edit");
-      } else if (isMainTab(queryTab)) {
-        if (queryTab === "add") setDraftId(validId);
-        setTab(queryTab);
-        setFocusedTab(queryTab);
-        if (queryTab === "detail") setDetailVisited(true);
-        if (queryTab === "documents") setDocumentsVisited(true);
-      }
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
+export default function AdminPageClient({ initialTab, initialId }: { initialTab?: string; initialId?: string }) {
+  const validId = validEditorId(initialId);
+  const firstTab = isMainTab(initialTab) ? initialTab : "works";
+  const editId = initialTab === "edit" && validId ? validId : null;
+  const [tab, setTab] = useState<AdminTab>(editId ? "edit" : firstTab);
+  const [focusedTab, setFocusedTab] = useState<MainTab>(firstTab);
+  const [detailVisited, setDetailVisited] = useState(firstTab === "detail");
+  const [documentsVisited, setDocumentsVisited] = useState(firstTab === "documents");
+  const [documentUploads, setDocumentUploads] = useState(0);
+  const [editingId, setEditingId] = useState<string | null>(editId);
+  const [draftId, setDraftId] = useState(firstTab === "add" ? validId : undefined);
   const [startPreview, setStartPreview] = useState(false);
   const [drafts, setDrafts] = useState<DraftSummary[]>([]);
   const [draftsFailed, setDraftsFailed] = useState(false);
@@ -78,6 +65,11 @@ export default function AdminPageClient() {
   const [worksStatus, setWorksStatus] = useState<LoadStatus>("loading");
   const [intro, setIntro] = useState("");
   const [tagline, setTagline] = useState("");
+  const [savedIntro, setSavedIntro] = useState<Intro | null>(null);
+  const [introError, setIntroError] = useState<string | null>(null);
+  const [reloadIntro, setReloadIntro] = useState(false);
+  const [detail, setDetail] = useState({ dirty: false, busy: false });
+  const [pendingLeave, setPendingLeave] = useState<"home" | "logout" | null>(null);
   const [introStatus, setIntroStatus] = useState<LoadStatus>("loading");
   const [savingIntro, setSavingIntro] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
@@ -209,27 +201,50 @@ export default function AdminPageClient() {
     }
   }, []);
 
-  const loadIntro = useCallback(async () => {
+  const loadIntro = useCallback(async (keepDraft = false) => {
     const request = ++introRequestRef.current;
-    setIntroStatus("loading");
+    if (keepDraft) setSavingIntro(true);
+    else setIntroStatus("loading");
     try {
       const response = await fetch("/api/intro", { cache: "no-store" });
       if (!response.ok) throw new Error("Could not load intro");
-      const data = await response.json() as { content: string; tagline: string };
+      const data = await response.json() as Intro;
+      if (typeof data.content !== "string" || typeof data.tagline !== "string") throw new Error("Invalid intro");
       if (request !== introRequestRef.current) return;
       setIntro(data.content);
       setTagline(data.tagline);
+      setSavedIntro(data);
+      setIntroError(null);
       setIntroStatus("ready");
     } catch {
-      if (request === introRequestRef.current) setIntroStatus("error");
+      if (request !== introRequestRef.current) return;
+      if (keepDraft) setIntroError("重新加载失败，本地修改已保留，请稍后重试。");
+      else setIntroStatus("error");
+    } finally {
+      if (keepDraft && request === introRequestRef.current) setSavingIntro(false);
     }
   }, []);
 
   useEffect(() => {
-    void Promise.resolve().then(refreshWorks);
-    void Promise.resolve().then(loadIntro);
-    void Promise.resolve().then(refreshDrafts);
-  }, [refreshWorks, loadIntro, refreshDrafts]);
+    void Promise.resolve().then(() => {
+      if (["works", "add", "edit", "storage"].includes(tab) && !worksRequestRef.current) void refreshWorks();
+      if (tab === "works" && !draftsRequestRef.current) void refreshDrafts();
+      if (tab === "intro" && !introRequestRef.current) void loadIntro();
+    });
+  }, [tab, refreshWorks, loadIntro, refreshDrafts]);
+
+  const introDirty = savedIntro !== null && (savedIntro.content !== intro || savedIntro.tagline !== tagline);
+  const unsaved = introDirty || detail.dirty;
+  const saving = savingIntro || detail.busy || documentUploads > 0;
+  useEffect(() => {
+    if (!unsaved && !saving) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [unsaved, saving]);
 
   useEffect(() => {
     if (tab === "edit") editPanelRef.current?.focus();
@@ -297,10 +312,21 @@ export default function AdminPageClient() {
     showMsg,
   };
 
-  function canLeave() {
-    if (!editing || (!editBusy && !editDirty)) return true;
-    showMsg(editBusy ? "请等待当前操作完成后再离开编辑页" : "还有修改未保存，请先保存草稿或放弃修改", false);
-    return false;
+  function canLeave(target: "home" | "logout") {
+    if (documentUploads > 0) {
+      showMsg("PDF 正在更新，请完成后再离开。", false);
+      return false;
+    }
+    if (saving || (editing && editBusy)) {
+      showMsg("请等待当前操作完成后再离开编辑页", false);
+      return false;
+    }
+    if (editing && editDirty) {
+      showMsg("还有修改未保存，请先保存草稿或放弃修改", false);
+      return false;
+    }
+    if (unsaved) setPendingLeave(target);
+    return !unsaved;
   }
 
   const moveTabFocus = (event: KeyboardEvent<HTMLButtonElement>, currentTab: MainTab) => {
@@ -324,18 +350,30 @@ export default function AdminPageClient() {
       const response = await fetch("/api/intro", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: intro, tagline }),
+        body: JSON.stringify({ content: intro, tagline, expectedUpdatedAt: savedIntro?.updatedAt }),
       });
-      showMsg(response.ok ? "已保存" : "保存失败", response.ok);
+      if (response.status === 409) {
+        setIntroError("其他页面已更新个人介绍。本地修改已保留，请先复制需要的内容，再重新加载。");
+        return;
+      }
+      if (response.status === 401) {
+        setIntroError("登录已过期。本地修改已保留，请在新标签页登录后重试保存。");
+        return;
+      }
+      if (!response.ok) throw new Error("Could not save intro");
+      const data = await response.json() as { updatedAt?: string };
+      if (!data.updatedAt) throw new Error("Missing intro version");
+      setSavedIntro({ content: intro, tagline, updatedAt: data.updatedAt });
+      setIntroError(null);
+      showMsg("已保存", true);
     } catch {
-      showMsg("保存失败，请检查网络后重试", false);
+      setIntroError("保存未确认，本地修改已保留，请检查网络后重试。");
     } finally {
       setSavingIntro(false);
     }
   };
 
   const logout = async () => {
-    if (!canLeave()) return;
     setLoggingOut(true);
     try {
       const response = await fetch("/api/auth/logout", { method: "POST" });
@@ -418,13 +456,17 @@ export default function AdminPageClient() {
     workBusyRef.current = true;
     setWorkBusy(true);
     try {
-      const response = await fetch(`/api/works/${work.id}`, { method: "DELETE" });
+      const response = await fetch(`/api/works/${work.id}`, {
+        method: "DELETE",
+        headers: work.updated_at ? { "x-expected-updated-at": work.updated_at } : undefined,
+      });
       if (response.ok) {
         setWorks((current) => current.filter((item) => item.id !== work.id));
         await Promise.all([refreshWorks(), refreshDrafts()]);
         showMsg("已删除", true);
       } else {
         const result = await response.json().catch(() => null);
+        if (response.status === 409 || response.status === 404) await Promise.all([refreshWorks(), refreshDrafts()]);
         showMsg(result?.message || "删除失败", false);
       }
     } catch {
@@ -466,9 +508,7 @@ export default function AdminPageClient() {
 
   const selectedTab = tab === "edit" ? "works" : tab;
   useEffect(() => {
-    if (selectedTab === "visitors") {
-      document.getElementById("admin-tab-visitors")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+    document.getElementById(`admin-tab-${selectedTab}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [selectedTab]);
 
   const worksLoadFeedback = worksStatus === "error" ? (
@@ -487,14 +527,14 @@ export default function AdminPageClient() {
       <main data-admin-console className={editing ? "mx-auto max-w-[112rem] px-2 pt-20 pb-2 md:px-5" : "mx-auto max-w-4xl px-5 pb-16 pt-24 md:px-6"}>
         <header className="animate-fade-up fixed left-1/2 top-4 z-[70] w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2">
           <nav className="glass-strong flex items-center justify-between gap-2 rounded-full py-1.5 pl-5 pr-1.5">
-            <Link href="/" onNavigate={(event) => { if (!canLeave()) event.preventDefault(); }} aria-label="回前台" data-hover className="font-display text-[0.95rem] tracking-wide text-text">
+            <Link href="/" onNavigate={(event) => { if (!canLeave("home")) event.preventDefault(); }} aria-label="TZH. 回前台" data-hover className="font-display text-[0.95rem] tracking-wide text-text">
               TZH<span className="text-accent">.</span>
             </Link>
             <span className="meta-label hidden sm:block">Admin Console</span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={logout}
+                onClick={() => { if (canLeave("logout")) void logout(); }}
                 disabled={loggingOut}
                 data-hover
                 className="chip inline-flex h-10 items-center rounded-full px-4 text-[0.68rem] tracking-[0.08em] text-text-muted transition-colors hover:text-text disabled:opacity-50"
@@ -576,6 +616,14 @@ export default function AdminPageClient() {
                   </button>
                 </div>
               )}
+              {introError && (
+                <div role="alert" className="glass mb-4 rounded-2xl p-4 text-sm text-text">
+                  <p>{introError}</p>
+                  <button type="button" disabled={savingIntro} className="mt-2 text-accent hover:underline" onClick={() => setReloadIntro(true)}>
+                    重新加载最新介绍
+                  </button>
+                </div>
+              )}
               {introStatus === "ready" && (
                 <IntroForm intro={intro} setIntro={setIntro} tagline={tagline} setTagline={setTagline} onSave={saveIntro} loading={savingIntro} />
               )}
@@ -583,10 +631,12 @@ export default function AdminPageClient() {
           )}
         </div>
         <div id="admin-panel-detail" role="tabpanel" aria-labelledby="admin-tab-detail" className="animate-fade-up" hidden={tab !== "detail"}>
-          {detailVisited && <><p className="mb-4 text-sm text-text-muted">这里编辑首页「关于我」。单件作品的制作笔记请在作品列表中编辑。</p><DetailSectionsEditor showMsg={showMsg} /></>}
+          {detailVisited && <><p className="mb-4 text-sm text-text-muted">这里编辑首页「关于我」。单件作品的制作笔记请在作品列表中编辑。</p><DetailSectionsEditor showMsg={showMsg} onStatusChange={setDetail} /></>}
         </div>
         <div id="admin-panel-documents" role="tabpanel" aria-labelledby="admin-tab-documents" className="animate-fade-up" hidden={tab !== "documents"}>
-          {documentsVisited && <DocumentDownloadPanel />}
+          {documentsVisited && (
+            <DocumentDownloadPanel onUploading={(busy) => setDocumentUploads((count) => count + (busy ? 1 : -1))} />
+          )}
         </div>
         <div id="admin-panel-add" role="tabpanel" aria-labelledby="admin-tab-add" hidden={tab !== "add"}>
           {tab === "add" && <AddWorkForm draftId={draftId} {...editorProps} />}
@@ -630,6 +680,26 @@ export default function AdminPageClient() {
           )}
         </div>
 
+        <ConfirmDialog
+          open={reloadIntro}
+          title="重新加载个人介绍"
+          body="加载成功后，最新介绍会替换你在这里的修改。"
+          confirmText="放弃并重新加载"
+          onCancel={() => setReloadIntro(false)}
+          onConfirm={() => { setReloadIntro(false); void loadIntro(true); }}
+        />
+        <ConfirmDialog
+          open={pendingLeave !== null}
+          title="放弃未保存的介绍"
+          body={`${[introDirty && "个人介绍", detail.dirty && "详细介绍"].filter(Boolean).join("和")}还有修改未保存，离开后会丢失。`}
+          confirmText="放弃并离开"
+          onCancel={() => setPendingLeave(null)}
+          onConfirm={() => {
+            setPendingLeave(null);
+            if (pendingLeave === "logout") void logout();
+            else router.push("/");
+          }}
+        />
         <ConfirmDialog
           open={!!pendingDelete}
           title="删除作品"

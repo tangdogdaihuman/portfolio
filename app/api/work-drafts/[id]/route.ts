@@ -15,9 +15,7 @@ async function handle(req: NextRequest, { params }: Context) {
   if (!workIdSchema.safeParse(id).success) return fail("BAD_REQUEST", "作品编号无效", 400);
   try {
     if (req.method === "GET") {
-      const response = ok(await readDraft(id));
-      response.headers.set("Cache-Control", "private, no-store");
-      return response;
+      return ok(await readDraft(id));
     }
     const body = await readJsonBody(req);
     if (!body.ok) return body.response;

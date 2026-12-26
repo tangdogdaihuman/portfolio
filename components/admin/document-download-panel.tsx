@@ -12,6 +12,7 @@ import {
 } from "@/lib/document-downloads";
 
 type DocumentStatuses = Record<DocumentKind, DocumentUploadStatus | null>;
+type UploadState = { onUploading: (busy: boolean) => void };
 type PanelStatus = { type: "loading" } | { type: "error" } | { type: "ready"; documents: DocumentStatuses };
 type UpdateFeedback = { type: "progress" | "error" | "success"; text: string };
 type DocumentAction =
@@ -30,16 +31,22 @@ function formatSize(bytes: number) {
 async function postDocumentAction<T>(action: DocumentAction, fallback: string): Promise<T> {
   const response = await fetch("/api/documents", {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout?.(30000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(action),
   });
   if (response.ok) return response.json() as Promise<T>;
+  if (response.status === 401) throw new Error("登录已过期，请在新标签页登录后返回这里重试。");
 
   const body = await response.json().catch(() => null) as { message?: string } | null;
   throw new Error(body?.message || fallback);
 }
 
-function DocumentCard({ kind, initial }: { kind: DocumentKind; initial: DocumentUploadStatus | null }) {
+function DocumentCard({ kind, initial, onUploading }: UploadState & {
+  kind: DocumentKind;
+  initial: DocumentUploadStatus | null;
+}) {
   const { filename, label } = DOCUMENTS[kind];
   const inputId = `admin-document-input-${kind}`;
   const titleId = `admin-document-title-${kind}`;
@@ -80,6 +87,7 @@ function DocumentCard({ kind, initial }: { kind: DocumentKind; initial: Document
   async function updateDocument() {
     if (!file || updatingRef.current) return;
     updatingRef.current = true;
+    onUploading(true);
 
     let failureMessage = "准备上传失败，请重试。";
     setFeedback({ type: "progress", text: "正在准备上传…" });
@@ -87,19 +95,25 @@ function DocumentCard({ kind, initial }: { kind: DocumentKind; initial: Document
       const { uploadUrl, uploadId } = await postDocumentAction<{ uploadUrl: string; uploadId: string }>(
         { action: "prepare", kind, size: file.size }, failureMessage
       );
+      if (!uploadUrl || !uploadId) throw new Error(failureMessage);
 
       failureMessage = "上传失败，请检查网络后重试。";
       setFeedback({ type: "progress", text: "正在上传 PDF…" });
       const response = await fetch(uploadUrl, {
         method: "PUT",
+        redirect: "error",
+        signal: AbortSignal.timeout?.(10 * 60 * 1000),
         headers: { "Content-Type": DOCUMENT_PDF_TYPE, "Cache-Control": DOCUMENT_UPLOAD_CACHE_CONTROL },
         body: file,
       });
       if (!response.ok) throw new Error(failureMessage);
 
-      failureMessage = "发布失败，请重试。";
+      failureMessage = "发布结果未确认，请核对当前的 PDF 文件。";
       setFeedback({ type: "progress", text: "正在发布 PDF…" });
       const published = await postDocumentAction<DocumentUploadStatus>({ action: "publish", kind, uploadId }, failureMessage);
+      if (published?.size !== file.size || !Number.isFinite(Date.parse(published.updatedAt))) {
+        throw new Error(failureMessage);
+      }
       setCurrent(published);
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
@@ -109,6 +123,7 @@ function DocumentCard({ kind, initial }: { kind: DocumentKind; initial: Document
       setFeedback({ type: "error", text });
     } finally {
       updatingRef.current = false;
+      onUploading(false);
     }
   }
 
@@ -131,11 +146,10 @@ function DocumentCard({ kind, initial }: { kind: DocumentKind; initial: Document
         <a
           href={getDocumentDownloadUrl(kind)}
           download={filename}
-          aria-label={`下载当前${label} PDF`}
           data-hover
           className="mt-2 inline-flex min-h-10 items-center text-sm text-accent-strong underline underline-offset-4 hover:text-text"
         >
-          下载当前 PDF
+          下载当前{label} PDF
         </a>
       </div>
 
@@ -182,7 +196,7 @@ function DocumentCard({ kind, initial }: { kind: DocumentKind; initial: Document
   );
 }
 
-export default function DocumentDownloadPanel() {
+export default function DocumentDownloadPanel({ onUploading }: UploadState) {
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<PanelStatus>({ type: "loading" });
 
@@ -227,8 +241,8 @@ export default function DocumentDownloadPanel() {
         单份 PDF 最大 {MAX_SIZE_MIB} MiB。点击「更新」后会发布新文件，替换访客下载的版本。
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
-        <DocumentCard kind="resume" initial={status.documents.resume} />
-        <DocumentCard kind="portfolio" initial={status.documents.portfolio} />
+        <DocumentCard kind="resume" initial={status.documents.resume} onUploading={onUploading} />
+        <DocumentCard kind="portfolio" initial={status.documents.portfolio} onUploading={onUploading} />
       </div>
     </div>
   );

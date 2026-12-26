@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import Lenis from "lenis";
+import type Lenis from "lenis";
 
 declare global {
   interface Window {
@@ -11,19 +11,19 @@ declare global {
 
 export default function SmoothScroll() {
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (window.matchMedia("(pointer: coarse)").matches) return;
-    const lenis = new Lenis({ lerp: 0.105, smoothWheel: true });
-    window.__lenis = lenis;
+    const native = window.matchMedia("(prefers-reduced-motion: reduce), (pointer: coarse)");
+    let disposed = false;
+    let lenis: Lenis | undefined;
 
     let raf = 0;
     const loop = (time: number) => {
+      if (!lenis) return;
       lenis.raf(time);
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
 
     const onAnchorClick = (event: MouseEvent) => {
+      if (!lenis) return;
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
       if (!anchor || (anchor.target && anchor.target !== "_self") || anchor.hasAttribute("download")) return;
@@ -41,13 +41,32 @@ export default function SmoothScroll() {
       target.focus({ preventScroll: true });
       lenis.scrollTo(target, { offset: -72, duration: 1.4 });
     };
-    document.addEventListener("click", onAnchorClick);
-
-    return () => {
+    const stop = () => {
       document.removeEventListener("click", onAnchorClick);
       cancelAnimationFrame(raf);
-      lenis.destroy();
+      lenis?.destroy();
+      lenis = undefined;
       window.__lenis = undefined;
+    };
+    const update = () => {
+      if (native.matches) {
+        stop();
+        return;
+      }
+      void import("lenis").then(({ default: Lenis }) => {
+        if (disposed || native.matches || lenis) return;
+        lenis = new Lenis({ lerp: 0.105, smoothWheel: true });
+        window.__lenis = lenis;
+        raf = requestAnimationFrame(loop);
+        document.addEventListener("click", onAnchorClick);
+      }).catch(stop);
+    };
+    native.addEventListener("change", update);
+    update();
+    return () => {
+      disposed = true;
+      native.removeEventListener("change", update);
+      stop();
     };
   }, []);
 

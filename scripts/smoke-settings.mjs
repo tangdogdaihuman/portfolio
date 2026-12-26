@@ -8,16 +8,12 @@ function getArgValue(argv, name) {
 }
 
 function normalizeBaseUrl(value) {
-  return value.trim().replace(/\/+$/, "");
-}
-
-function isLocalBaseUrl(baseUrl) {
-  try {
-    const hostname = new URL(baseUrl).hostname;
-    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
-  } catch {
-    return false;
+  const url = URL.canParse(value) ? new URL(value) : null;
+  if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password ||
+    url.search || url.hash || url.pathname !== "/") {
+    throw new Error("Use a site origin without credentials, path, query or fragment");
   }
+  return url.origin;
 }
 
 export function resolveSmokeSettings({ argv = process.argv, env = process.env } = {}) {
@@ -28,14 +24,17 @@ export function resolveSmokeSettings({ argv = process.argv, env = process.env } 
       env.BASE_URL ||
       (productionMode ? env.NEXT_PUBLIC_BASE_URL || DEFAULT_PRODUCTION_BASE_URL : DEFAULT_LOCAL_BASE_URL)
   );
-  const adminKey = env.ADMIN_KEY || env.ADMIN_SECRET_KEY || "";
-  const localTarget = isLocalBaseUrl(baseUrl);
+  const url = new URL(baseUrl);
+  const localTarget = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  const trusted = localTarget || (url.protocol === "https:" &&
+    baseUrl === normalizeBaseUrl(env.NEXT_PUBLIC_BASE_URL || DEFAULT_PRODUCTION_BASE_URL));
+  const adminKey = trusted ? (env.ADMIN_KEY || env.ADMIN_SECRET_KEY || "") : "";
 
   return {
     baseUrl,
     adminKey,
-    checkRateLimit: env.CHECK_RATE_LIMIT === "1",
-    allowAdminWrites: localTarget || env.SMOKE_ALLOW_WRITES === "1",
+    checkRateLimit: localTarget && env.CHECK_RATE_LIMIT === "1",
+    allowAdminWrites: localTarget || (trusted && env.SMOKE_ALLOW_WRITES === "1"),
     productionMode,
     localTarget,
   };

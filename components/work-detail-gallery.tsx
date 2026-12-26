@@ -20,6 +20,11 @@ const SWIPE_OFFSET_THRESHOLD = 68;
 const SWIPE_VELOCITY_THRESHOLD = 520;
 const SWIPE_SPRING = { type: "spring" as const, stiffness: 320, damping: 32, mass: 0.7 };
 
+function limitPan(value: number, size: number, zoom: number) {
+  const limit = size * (1 - 1 / zoom) / 2;
+  return Math.max(-limit, Math.min(limit, value));
+}
+
 export default function WorkDetailGallery({
   workTitle,
   images: gallery,
@@ -36,8 +41,8 @@ export default function WorkDetailGallery({
   const [retry, setRetry] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [viewerWidth, setViewerWidth] = useState(0);
-  const dragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
+  const [{ width: viewerWidth, height: viewerHeight }, setViewerSize] = useState({ width: 0, height: 0 });
+  const dragRef = useRef<{ id: number; sx: number; sy: number; px: number; py: number } | null>(null);
   const touchPanRef = useRef<{ x: number; y: number } | null>(null);
   const pinchRef = useRef<{
     distance: number;
@@ -66,6 +71,11 @@ export default function WorkDetailGallery({
   ].filter((item): item is { image: GalleryImage; index: number } => item !== null);
   const activeSlideOffset = prevImage ? 1 : 0;
   const trackBaseX = -viewerWidth * activeSlideOffset;
+  const clampPan = useCallback((x: number, y: number, scale: number) => ({
+    x: limitPan(x, viewerWidth, scale),
+    y: limitPan(y, viewerHeight, scale),
+  }), [viewerWidth, viewerHeight]);
+  const offset = clampPan(pan.x, pan.y, zoom);
 
   const resetView = useCallback(() => {
     setZoom(1);
@@ -79,7 +89,8 @@ export default function WorkDetailGallery({
       return;
     }
     setZoom(nextZoom);
-  }, [resetView]);
+    setPan((current) => clampPan(current.x, current.y, nextZoom));
+  }, [clampPan, resetView]);
 
   const calcDistance = (
     a: { clientX: number; clientY: number },
@@ -103,6 +114,9 @@ export default function WorkDetailGallery({
     }
     if (navigationRef.current !== navigation) return;
     navigationRef.current = null;
+    dragRef.current = null;
+    pinchRef.current = null;
+    touchPanRef.current = null;
     setOpenIndex(targetIndex);
     resetView();
   }, [images.length, openIndex, reduceMotion, resetView, trackBaseX, trackX, viewerWidth]);
@@ -114,7 +128,8 @@ export default function WorkDetailGallery({
     const hitOffset = Math.abs(offsetX) >= SWIPE_OFFSET_THRESHOLD;
     const hitVelocity = Math.abs(velocityX) >= SWIPE_VELOCITY_THRESHOLD;
     if (!hitOffset && !hitVelocity) {
-      await animate(trackX, trackBaseX, SWIPE_SPRING);
+      if (reduceMotion) trackX.set(trackBaseX);
+      else await animate(trackX, trackBaseX, SWIPE_SPRING);
       return;
     }
 
@@ -128,8 +143,9 @@ export default function WorkDetailGallery({
       return;
     }
 
-    await animate(trackX, trackBaseX, SWIPE_SPRING);
-  }, [navigate, nextImage, prevImage, trackBaseX, trackX, viewerWidth, zoom]);
+    if (reduceMotion) trackX.set(trackBaseX);
+    else await animate(trackX, trackBaseX, SWIPE_SPRING);
+  }, [navigate, nextImage, prevImage, reduceMotion, trackBaseX, trackX, viewerWidth, zoom]);
 
   const closeViewer = useCallback(() => {
     setOpener(null);
@@ -137,6 +153,9 @@ export default function WorkDetailGallery({
     trackX.stop();
     setOpenIndex(null);
     setGroup(null);
+    dragRef.current = null;
+    pinchRef.current = null;
+    touchPanRef.current = null;
     setFailedOriginal(undefined);
     resetView();
     requestAnimationFrame(() => opener?.focus({ preventScroll: true }));
@@ -153,9 +172,10 @@ export default function WorkDetailGallery({
     if (openIndex === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") closeViewer();
-      if (!(event.target instanceof HTMLVideoElement)) {
-        if (event.key === "ArrowRight") void navigate(1);
-        if (event.key === "ArrowLeft") void navigate(-1);
+      if (!(event.target instanceof HTMLVideoElement) && !event.altKey && !event.metaKey && !event.ctrlKey &&
+        (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+        event.preventDefault();
+        void navigate(event.key === "ArrowRight" ? 1 : -1);
       }
       if (event.key === "Tab") {
         const dialog = closeButtonRef.current?.closest('[role="dialog"]');
@@ -201,18 +221,33 @@ export default function WorkDetailGallery({
     const viewer = viewerFrameRef.current;
     if (!viewer || !isOpen) return;
 
-    const updateWidth = () => {
-      setViewerWidth(viewer.getBoundingClientRect().width);
+    const updateSize = () => {
+      const { width, height } = viewer.getBoundingClientRect();
+      setViewerSize({ width, height });
     };
 
-    updateWidth();
-    const resizeObserver = new ResizeObserver(updateWidth);
+    updateSize();
+    const resizeObserver = new ResizeObserver(updateSize);
     resizeObserver.observe(viewer);
 
     return () => {
       resizeObserver.disconnect();
     };
   }, [isOpen]);
+
+  useEffect(() => {
+    const viewer = viewerFrameRef.current;
+    if (!viewer || !isOpen || activeIsVideo) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.target instanceof HTMLImageElement) || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewerHeight : 1;
+      setZoomSafe(zoom - event.deltaY * unit * 0.001);
+    };
+    viewer.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewer.removeEventListener("wheel", onWheel);
+  }, [activeIsVideo, isOpen, setZoomSafe, viewerHeight, zoom]);
 
   useEffect(() => {
     if (openIndex === null) return;
@@ -327,56 +362,45 @@ export default function WorkDetailGallery({
                       style={
                         isActive
                           ? {
-                              transform: `scale(${zoom}) translate(${pan.x}px, ${pan.y}px)`,
+                              transform: `scale(${zoom}) translate(${offset.x}px, ${offset.y}px)`,
                               cursor: zoom > 1 ? "grab" : "default",
                               touchAction: "none",
                             }
                           : { touchAction: "none" }
                       }
-                      onWheel={isActive ? (event) => {
-                        event.stopPropagation();
-                        event.preventDefault();
-                        setZoomSafe(zoom - event.deltaY * 0.001);
-                      } : undefined}
                       onDoubleClick={isActive ? (event) => {
                         event.stopPropagation();
                         setZoom((currentZoom) => (currentZoom > 1 ? 1 : 2));
                         setPan({ x: 0, y: 0 });
                       } : undefined}
-                      onMouseDown={isActive ? (event) => {
-                        if (zoom <= 1) return;
+                      onPointerDown={isActive ? (event) => {
+                        if (zoom <= 1 || event.pointerType === "touch" || event.button !== 0) return;
                         event.stopPropagation();
                         event.preventDefault();
-                        dragRef.current = { sx: event.clientX, sy: event.clientY, px: pan.x, py: pan.y };
-                        (event.target as HTMLElement).style.cursor = "grabbing";
-
-                        const onMove = (moveEvent: MouseEvent) => {
-                          if (!dragRef.current) return;
-                          setPan({
-                            x: dragRef.current.px + (moveEvent.clientX - dragRef.current.sx) / zoom,
-                            y: dragRef.current.py + (moveEvent.clientY - dragRef.current.sy) / zoom,
-                          });
-                        };
-
-                        const onUp = () => {
-                          dragRef.current = null;
-                          window.removeEventListener("mousemove", onMove);
-                          window.removeEventListener("mouseup", onUp);
-                        };
-
-                        window.addEventListener("mousemove", onMove);
-                        window.addEventListener("mouseup", onUp);
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        event.currentTarget.style.cursor = "grabbing";
+                        dragRef.current = { id: event.pointerId, sx: event.clientX, sy: event.clientY, px: offset.x, py: offset.y };
+                      } : undefined}
+                      onPointerMove={isActive ? (event) => {
+                        const drag = dragRef.current;
+                        if (!drag || event.pointerId !== drag.id) return;
+                        setPan(clampPan(drag.px + (event.clientX - drag.sx) / zoom, drag.py + (event.clientY - drag.sy) / zoom, zoom));
+                      } : undefined}
+                      onLostPointerCapture={isActive ? (event) => {
+                        if (dragRef.current?.id !== event.pointerId) return;
+                        dragRef.current = null;
+                        event.currentTarget.style.cursor = zoom > 1 ? "grab" : "default";
                       } : undefined}
                       onTouchStart={isActive ? (event) => {
                         if (event.touches.length === 2) {
                           const midpoint = calcMidpoint(event.touches[0], event.touches[1]);
                           pinchRef.current = {
-                            distance: calcDistance(event.touches[0], event.touches[1]),
+                            distance: Math.max(1, calcDistance(event.touches[0], event.touches[1])),
                             startZoom: zoom,
                             centerX: midpoint.x,
                             centerY: midpoint.y,
-                            startPanX: pan.x,
-                            startPanY: pan.y,
+                            startPanX: offset.x,
+                            startPanY: offset.y,
                           };
                           touchPanRef.current = null;
                           return;
@@ -390,7 +414,6 @@ export default function WorkDetailGallery({
                       } : undefined}
                       onTouchMove={isActive ? (event) => {
                         if (event.touches.length === 2 && pinchRef.current) {
-                          event.preventDefault();
                           const nextDistance = calcDistance(event.touches[0], event.touches[1]);
                           const scaleFactor = nextDistance / pinchRef.current.distance;
                           const nextZoom = Math.min(5, Math.max(1, pinchRef.current.startZoom * scaleFactor));
@@ -400,22 +423,27 @@ export default function WorkDetailGallery({
                           }
                           const midpoint = calcMidpoint(event.touches[0], event.touches[1]);
                           setZoom(nextZoom);
-                          setPan({
-                            x: pinchRef.current.startPanX + (midpoint.x - pinchRef.current.centerX) / nextZoom,
-                            y: pinchRef.current.startPanY + (midpoint.y - pinchRef.current.centerY) / nextZoom,
-                          });
+                          setPan(clampPan(
+                            pinchRef.current.startPanX + (midpoint.x - pinchRef.current.centerX) / nextZoom,
+                            pinchRef.current.startPanY + (midpoint.y - pinchRef.current.centerY) / nextZoom,
+                            nextZoom
+                          ));
                           return;
                         }
                         if (event.touches.length !== 1 || zoom <= 1 || !touchPanRef.current) return;
-                        event.preventDefault();
                         const touch = event.touches[0];
                         const prev = touchPanRef.current;
-                        setPan((currentPan) => ({
-                          x: currentPan.x + (touch.clientX - prev.x) / zoom,
-                          y: currentPan.y + (touch.clientY - prev.y) / zoom,
-                        }));
+                        setPan((currentPan) => clampPan(
+                          currentPan.x + (touch.clientX - prev.x) / zoom,
+                          currentPan.y + (touch.clientY - prev.y) / zoom,
+                          zoom
+                        ));
                         touchPanRef.current = { x: touch.clientX, y: touch.clientY };
                       } : undefined}
+                      onTouchCancel={() => {
+                        pinchRef.current = null;
+                        touchPanRef.current = null;
+                      }}
                       onTouchEnd={isActive ? (event) => {
                         if (pinchRef.current && event.touches.length < 2) {
                           pinchRef.current = null;

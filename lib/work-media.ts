@@ -36,10 +36,16 @@ export async function reserveDraftMedia(original: string, thumb: string, type: s
   return encryptionFields(secret);
 }
 
-export async function findDraftMedia(key: string) {
+export async function findDraftMedia(key: string, access: "upload" | "preview" | "public" = "upload") {
+  const url = WORK_MEDIA_PREFIX + key;
+  const published = access === "public"
+    ? `AND EXISTS (SELECT 1 FROM work_images WHERE image_url = ? OR thumb_url = ?
+                   UNION ALL SELECT 1 FROM works WHERE image_url = ? OR thumb_url = ?)`
+    : "";
   const { rows } = await db.execute({
-    sql: "SELECT * FROM work_draft_media WHERE original_key = ? OR thumb_key = ?",
-    args: [key, key],
+    sql: `SELECT * FROM work_draft_media WHERE (original_key = ? OR thumb_key = ?)
+          ${access === "upload" ? "" : "AND ready = 1"} ${published}`,
+    args: access === "public" ? [key, key, url, url, url, url] : [key, key],
   });
   const row = rows[0];
   if (!row) return null;
@@ -58,15 +64,6 @@ export async function finishDraftMedia(original: string) {
     args: [original],
   });
   if (!updated.rowsAffected) throw new Error("Reserved media no longer exists");
-}
-
-export async function isPublishedMedia(url: string) {
-  const { rows } = await db.execute({
-    sql: `SELECT 1 FROM work_images WHERE image_url = ? OR thumb_url = ?
-          UNION ALL SELECT 1 FROM works WHERE image_url = ? OR thumb_url = ? LIMIT 1`,
-    args: [url, url, url, url],
-  });
-  return rows.length > 0;
 }
 
 export async function containsDraftMedia(items: { imageUrl?: string; thumbUrl?: string }[]) {

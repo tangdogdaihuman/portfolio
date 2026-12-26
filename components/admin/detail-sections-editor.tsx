@@ -34,7 +34,10 @@ function sanitizeSectionContent(html: string) {
   return DOMPurify.sanitize(html, { FORBID_TAGS: ["style", "form", "input", "iframe"], FORBID_ATTR: ["style"] });
 }
 
-export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: string, ok: boolean) => void }) {
+export default function DetailSectionsEditor({ showMsg, onStatusChange }: {
+  showMsg: (text: string, ok: boolean) => void;
+  onStatusChange: (status: { dirty: boolean; busy: boolean }) => void;
+}) {
   const [sections, setSections] = useState<Section[]>([]);
   const [loadStatus, setLoadStatus] = useState<"loading" | "ready" | "error">("loading");
   const [pendingAction, setPendingAction] = useState<"add" | "save" | "delete" | "reorder" | null>(null);
@@ -45,6 +48,10 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
   const savedSections = useRef(new Map<string, Pick<Section, "title" | "content">>());
   const busy = pendingAction !== null;
   const saving = pendingAction === "save";
+
+  useEffect(() => {
+    onStatusChange({ dirty: dirtyIds.size > 0, busy });
+  }, [busy, dirtyIds.size, onStatusChange]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoadStatus("loading");
@@ -117,10 +124,14 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ ...payload, expected: savedSections.current.get(s.id) }),
           });
+          const result = await res.json().catch(() => null);
+          if (res.status === 401) {
+            return [s.id, "登录已过期。请在新标签页登录后返回这里，重新保存。"] as const;
+          }
           if (res.status === 409) {
             return [s.id, "此栏目已在另一会话更新。请先复制草稿，再刷新页面核对最新内容。"] as const;
           }
-          if (!res.ok) throw new Error("save failed");
+          if (!res.ok || result?.updated !== true) throw new Error("save failed");
           savedSections.current.set(s.id, payload);
           return [s.id, ""] as const;
         } catch {
@@ -145,7 +156,19 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
     setPendingAction("delete");
 
     try {
-      const res = await fetch(`/api/detail-sections/${section.id}`, { method: "DELETE" });
+      const expected = savedSections.current.get(section.id);
+      if (!expected) throw new Error("Missing section snapshot");
+      const res = await fetch(`/api/detail-sections/${section.id}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(expected),
+      });
+      if (res.status === 409) {
+        setSaveErrors((errors) => ({
+          ...errors, [section.id]: "栏目已在其他页面更改，本次没有删除。请先复制需要保留的内容，再刷新核对。",
+        }));
+        return;
+      }
       if (!res.ok) throw new Error("delete failed");
       savedSections.current.delete(section.id);
       setSections((prev) => prev.filter((s) => s.id !== section.id));
@@ -179,7 +202,8 @@ export default function DetailSectionsEditor({ showMsg }: { showMsg: (text: stri
           items: updated.map((section, index) => ({ id: section.id, sortOrder: index })),
         }),
       });
-      if (!res.ok) throw new Error("reorder failed");
+      const result = await res.json();
+      if (!res.ok || result?.updated !== true) throw new Error("reorder failed");
       setSections((current) => {
         const next = [...current];
         [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];

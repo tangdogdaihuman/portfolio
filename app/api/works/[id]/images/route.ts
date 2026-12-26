@@ -68,12 +68,9 @@ export async function POST(
   void processR2DeleteJobs().catch(() => {});
 
   const { id: workId } = await params;
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return fail("BAD_REQUEST", "Invalid JSON body", 400);
-  }
+  const input = await readJsonBody(req);
+  if (!input.ok) return input.response;
+  const body = input.data;
 
   const items = Array.isArray(body) ? body : [body];
   const valid: { id: string; imageUrl: string; thumbUrl: string; mediaType: string; imageSize: number; sortOrder?: number }[] = [];

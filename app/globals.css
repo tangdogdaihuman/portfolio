@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@media (scripting: none) {
+  [data-work-card] img {
+    opacity: 1;
+  }
+}
+
 @theme inline {
   --color-bg: var(--theme-bg);
   --color-surface: var(--theme-surface);
@@ -48,9 +54,13 @@
   --theme-bg: #f2f2f5;
   --theme-surface: #ffffff;
   --theme-text: #1d1d1f;
-  --theme-text-muted: rgba(29, 29, 31, 0.56);
-  --theme-accent: #0284c7;
-  --theme-accent-strong: #0ea5e9;
+  --theme-text-muted: rgba(29, 29, 31, 0.68);
+  --theme-accent: #036fa7;
+  --theme-accent-strong: #075e8b;
+  --color-red-300: #991b1b;
+  --color-red-400: #b91c1c;
+  --color-amber-200: #512808;
+  --color-amber-300: #6c3506;
   --theme-on-accent: #ffffff;
   --theme-border: rgba(29, 29, 31, 0.1);
   --glass-bg: rgba(255, 255, 255, 0.52);

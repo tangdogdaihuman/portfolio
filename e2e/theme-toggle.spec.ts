@@ -16,6 +16,38 @@ declare global {
 }
 
 test.describe("theme toggle", () => {
+  test("切换时连续点击和动画被浏览器中断都能恢复正确主题", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.name));
+    await page.addInitScript(() => {
+      Object.defineProperty(document, "startViewTransition", {
+        configurable: true,
+        value: (update: () => void) => {
+          const done = Promise.resolve().then(update);
+          return {
+            ready: Promise.reject(new DOMException("Transition cancelled", "InvalidStateError")),
+            updateCallbackDone: done,
+            finished: done,
+            skipTransition() {},
+          };
+        },
+      });
+    });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto("/");
+    const toggle = page.locator("[data-theme-toggle]:visible").first();
+    await toggle.click();
+    await expect(page.locator("html")).toHaveClass(/light/);
+    await toggle.evaluate((button) => {
+      (button as HTMLButtonElement).click();
+      (button as HTMLButtonElement).click();
+    });
+    await expect(page.locator("html")).not.toHaveClass(/vt-theme/);
+    await expect(page.locator("html")).toHaveClass(/light/);
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(errors).toEqual([]);
+  });
+
   test("没有本地偏好时默认使用深色主题", async ({ page, baseURL }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(baseURL ?? "/");

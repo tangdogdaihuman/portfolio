@@ -13,10 +13,9 @@ export function signToken(secret: string): string {
 }
 
 export function verifyToken(token: string, secret: string): boolean {
+  if (!/^\d{13}\.[a-f0-9]{64}$/.test(token)) return false;
   const [ts, hmac] = token.split(".");
-  if (!ts || !hmac) return false;
   const issuedAt = Number(ts);
-  if (!issuedAt) return false;
   const age = Date.now() - issuedAt;
   if (age < 0 || age > MAX_AGE * 1000) return false;
 
@@ -32,15 +31,14 @@ export function verifyToken(token: string, secret: string): boolean {
     if (!Number.isNaN(threshold) && issuedAt < threshold) return false;
   }
 
-  const expected = crypto.createHmac("sha256", secret).update(ts).digest("hex");
-  try {
-    const a = Buffer.from(hmac, "hex");
-    const b = Buffer.from(expected, "hex");
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
-  } catch {
-    return false;
-  }
+  const expected = crypto.createHmac("sha256", secret).update(ts).digest();
+  return crypto.timingSafeEqual(Buffer.from(hmac, "hex"), expected);
+}
+
+export async function hasAdminSession() {
+  const token = (await cookies()).get(COOKIE_NAME)?.value;
+  const secret = process.env.ADMIN_SECRET_KEY;
+  return Boolean(token && secret && verifyToken(token, secret));
 }
 
 export async function setAuthCookie(secret: string) {

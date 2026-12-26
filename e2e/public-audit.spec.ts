@@ -23,6 +23,58 @@ async function createWork(api: APIRequestContext, images: Array<typeof image>) {
   return { title, id: id as string, path: `/work/${id}` };
 }
 
+test("卡片预览失败保留可读入口，打开作品仍可查看原图", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const thumbUrl = "https://example.com/unavailable/card.webp";
+  const work = await createWork(api, [{ ...image, thumbUrl }]);
+  try {
+    await page.route(thumbUrl, (route) => route.abort());
+    await page.goto("/#works");
+    const card = page.locator(`[data-work-card="${work.id}"]`);
+    await card.scrollIntoViewIfNeeded();
+    await expect(card.getByText("预览加载失败，点击查看作品")).toBeVisible();
+    await card.click();
+    await expect(page).toHaveURL(new RegExp(work.path + "$"));
+    await page.getByRole("button", { name: /第 1 个媒体/ }).click();
+    await expect(page.getByRole("dialog").locator("img").first()).toHaveAttribute("src", image.imageUrl);
+  } finally {
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
+});
+
+test("放大后连续拖动有边界，拖动时关闭重开不会继续移动", async ({ page, baseURL }) => {
+  const api = await newAdminApi(baseURL!);
+  const work = await createWork(api, [image]);
+  try {
+    await page.setViewportSize({ width: 1024, height: 720 });
+    await page.goto(work.path);
+    const opener = page.getByRole("button", { name: /第 1 个媒体/ });
+    await opener.click();
+    const viewer = page.getByRole("dialog");
+    const photo = viewer.locator("img").first();
+    await expect(photo).toBeVisible();
+    await photo.dblclick();
+    await expect(photo).toHaveAttribute("style", /scale\(2\)/);
+    await page.mouse.move(510, 350);
+    await page.mouse.down();
+    await page.mouse.move(2100, 1150, { steps: 5 });
+    await expect(photo).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(viewer).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(photo).toHaveAttribute("style", /scale\(1\) translate\(0px, 0px\)/);
+    await page.mouse.move(295, 280);
+    await page.mouse.up();
+    await expect(photo).toHaveAttribute("style", /scale\(1\) translate\(0px, 0px\)/);
+  } finally {
+    await page.mouse.up();
+    await api.delete(`/api/works/${work.id}`);
+    await api.dispose();
+  }
+});
+
 test("桌面站内导航更新地址并将焦点移到目标区块", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("navigation").getByRole("link", { name: "联系", exact: true }).click();

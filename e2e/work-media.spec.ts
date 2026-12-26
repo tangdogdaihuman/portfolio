@@ -10,7 +10,8 @@ import { enqueueR2DeleteInTransaction, processR2DeleteJobs } from "../lib/r2-del
 import { BASE_SCHEMA_SQL } from "../lib/schema";
 import { WORK_MEDIA_PREFIX } from "../lib/upload-policy";
 import { reserveDraftMedia, findDraftMedia } from "../lib/work-media";
-import { GET } from "../app/api/work-media/[...path]/route";
+import { GET, HEAD } from "../app/api/work-media/[...path]/route";
+import { generateThumbnail } from "../lib/image";
 import { POST as processUpload } from "../app/api/upload/process/route";
 import db from "../lib/db";
 import { newAdminApi } from "./admin-api";
@@ -80,6 +81,34 @@ async function withLocalStorage(run: (cookie: string) => Promise<void>) {
   }
 }
 
+test("没有长度的存储响应一旦超过申报大小就停止读取", async () => {
+  await withLocalStorage(async (cookie) => {
+    const id = randomUUID().replaceAll("-", "");
+    const key = "originals/" + id + ".png";
+    await reserveDraftMedia(key, "thumbnails/" + id + ".webp", "image/png", 4);
+    let reads = 0;
+    async function* chunks() {
+      for (let i = 0; i < 5; i++) {
+        reads++;
+        yield Buffer.alloc(3);
+      }
+    }
+    r2.send = (async () => ({ Body: chunks() })) as typeof r2.send;
+    expect((await processFile(key, cookie)()).status).toBe(400);
+    expect(reads).toBe(2);
+    expect((await findDraftMedia(key))?.ready).toBe(false);
+  });
+});
+
+test("手机竖拍图缩略图尊重原图方向，不携带原始拍摄信息", async () => {
+  const photo = await sharp({
+    create: { width: 120, height: 80, channels: 3, background: "#223344" },
+  }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const metadata = await sharp(await generateThumbnail(photo)).metadata();
+  expect(metadata).toMatchObject({ width: 80, height: 120 });
+  expect(metadata.exif).toBeUndefined();
+});
+
 test("未传完的原图无法公开，重试后生成加密的 WebP 预览且不重复写入", async () => {
   await withLocalStorage(async (cookie) => {
     const id = randomUUID().replaceAll("-", "");
@@ -137,6 +166,8 @@ test("隔离对象存储保护未发布视频，公开后支持分段播放，�
     }) as typeof r2.send;
     const get = (headers: Record<string, string> = {}) =>
       GET(new NextRequest(url, { headers }), { params: Promise.resolve({ path: key.split("/") }) });
+    const head = (headers: Record<string, string> = {}) =>
+      HEAD(new NextRequest(url, { method: "HEAD", headers }), { params: Promise.resolve({ path: key.split("/") }) });
     const author = { cookie };
     const finish = processFile(key, cookie);
     expect((await finish()).status).toBe(400);
@@ -144,7 +175,9 @@ test("隔离对象存储保护未发布视频，公开后支持分段播放，�
     size = 8;
     expect(await (await finish()).json()).toEqual({ imageUrl: path, thumbUrl: path });
     expect((await get()).status).toBe(404);
+    expect((await head()).status).toBe(404);
     expect(calls).toEqual([]);
+    expect((await head(author)).headers.get("cache-control")).toContain("no-store");
     const preview = await get(author);
     expect(preview.status).toBe(200);
     expect(preview.headers.get("cache-control")).toContain("no-store");
@@ -153,6 +186,12 @@ test("隔离对象存储保护未发布视频，公开后支持分段播放，�
       sql: "INSERT INTO works (id,title,description,image_url,thumb_url) VALUES(?, '视频', '演示', ?, ?)",
       args: [id, path, path],
     });
+    const info = await head();
+    expect(info.status).toBe(200);
+    expect(info.headers.get("content-length")).toBe("8");
+    expect(info.headers.get("content-type")).toBe("video/mp4");
+    expect(info.body).toBeNull();
+    expect(calls).toEqual(["all"]);
     const partial = await get({ range: "bytes=2-4" });
     expect(partial.status).toBe(206);
     expect(partial.headers.get("content-range")).toBe("bytes 2-4/8");

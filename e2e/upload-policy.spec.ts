@@ -123,6 +123,7 @@ for (const failurePoint of ["upload", "process", "response"] as const) {
     const uploadUrl = "https://storage.example/signed-put";
     const cleanupBatches: string[][] = [];
     globalThis.fetch = async (input, init) => {
+      expect(init?.redirect).toBe("error");
       if (input === "/api/upload/presigned") {
         return Response.json({ uploadUrl, originalKey, imageUrl });
       }

@@ -5,6 +5,18 @@ import { readBrowse, rememberBrowse, type SortMode } from "@/lib/portfolio-brows
 const WORKS_REFRESH_MIN_INTERVAL = 30000;
 const META_REFRESH_MIN_INTERVAL = 600000;
 
+async function loadPublicData<T>(path: string): Promise<T> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(path, { credentials: "omit", signal: controller.signal });
+    if (!response.ok) throw new Error("Refresh failed");
+    return await response.json() as T;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export function usePortfolioBrowse(works: HomeWork[]) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>("default");
@@ -39,7 +51,8 @@ export function usePortfolioBrowse(works: HomeWork[]) {
           go(saved.scroll);
           return;
         }
-        const align = () => go(window.scrollY + card.getBoundingClientRect().top - saved.offset);
+        const box = card.closest("[data-work-card]") ?? card;
+        const align = () => go(window.scrollY + box.getBoundingClientRect().top - saved.offset);
         card.focus({ preventScroll: true });
         align();
         observer = new ResizeObserver(align);
@@ -58,9 +71,10 @@ export function usePortfolioBrowse(works: HomeWork[]) {
   }, [works]);
 
   const rememberCard = (card: HTMLAnchorElement, id: string) => {
+    const box = card.closest("[data-work-card]") ?? card;
     rememberBrowse({
       tag: activeTag, sort: sortMode, origin: id, destination: id,
-      scroll: window.scrollY, offset: card.getBoundingClientRect().top,
+      scroll: window.scrollY, offset: box.getBoundingClientRect().top,
     });
     history.replaceState({ ...history.state, portfolioReturn: true }, "");
   };
@@ -101,6 +115,7 @@ export function useHomeDataRefresh({
 
   const refreshData = useCallback(async (options?: { force?: boolean }) => {
     const now = Date.now();
+    if (!options?.force && document.visibilityState !== "visible") return;
     if (worksRefreshInFlightRef.current) return;
     if (!options?.force && now - lastWorksRefreshAtRef.current < WORKS_REFRESH_MIN_INTERVAL) return;
     worksRefreshInFlightRef.current = true;
@@ -109,33 +124,31 @@ export function useHomeDataRefresh({
 
     if (fetchMeta && !metaRefreshInFlightRef.current) {
       metaRefreshInFlightRef.current = true;
-      void Promise.all([fetch("/api/intro"), fetch("/api/detail-sections")])
-        .then(async ([introRes, sectionsRes]) => {
-          if (!introRes.ok || !sectionsRes.ok) return;
-          const [introData, nextSections] = await Promise.all([
-            introRes.json() as Promise<{ content?: string; tagline?: string }>,
-            sectionsRes.json() as Promise<Section[]>,
-          ]);
-          setIntro(introData.content || "");
-          setTagline((introData.tagline || "").trim() || defaultTagline);
-          setDetailSections(nextSections);
-          setExpandedSection((current) => {
-            if (current === null || nextSections.some((section) => section.id === current)) return current;
-            return nextSections[0]?.id;
-          });
-          lastMetaRefreshAtRef.current = Date.now();
+      const intro = loadPublicData<{ content: string; tagline?: string }>("/api/intro").then((data) => {
+        if (typeof data.content !== "string") throw new Error("Invalid intro");
+        setIntro(data.content);
+        setTagline((data.tagline || "").trim() || defaultTagline);
+      });
+      const sections = loadPublicData<Section[]>("/api/detail-sections").then((items) => {
+        if (!Array.isArray(items)) throw new Error("Invalid sections");
+        setDetailSections(items);
+        setExpandedSection((current) => {
+          if (current === null || items.some((section) => section.id === current)) return current;
+          return items[0]?.id;
+        });
+      });
+      void Promise.allSettled([intro, sections])
+        .then((results) => {
+          if (results.every((result) => result.status === "fulfilled")) lastMetaRefreshAtRef.current = Date.now();
         })
-        .catch(() => undefined)
         .finally(() => {
           metaRefreshInFlightRef.current = false;
         });
     }
 
     try {
-      const worksRes = await fetch("/api/works", { credentials: "omit" });
-      if (!worksRes.ok) throw new Error("refresh failed");
-
-      const nextWorks = (await worksRes.json()) as HomeWork[];
+      const nextWorks = await loadPublicData<HomeWork[]>("/api/works");
+      if (!Array.isArray(nextWorks)) throw new Error("Invalid works");
       worksRef.current = nextWorks;
       setWorks(nextWorks);
       setLoadError(false);

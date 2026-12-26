@@ -121,6 +121,15 @@ test("一次发布只公开选中的笔记和配图，失败保留旧版，重�
     expect((await (await request.get("/sitemap.xml")).text()).includes(id)).toBe(true);
     const images = await (await request.get(work + "/images")).json() as WorkImage[];
     expect(images.map((item) => item.id)).toEqual([noteOnly.id, b.id, a.id]);
+    const adminWorks = await (await api.get("/api/works")).json() as Work[];
+    const summary = adminWorks.find((entry) => entry.id === id);
+    expect(summary).toMatchObject({ image_count: images.length, total_size: images.reduce((sum, item) => sum + item.image_size, 0) });
+    expect(summary).not.toHaveProperty("presentation");
+    expect((await api.put(work + "/save", { data })).status()).toBe(200);
+    const changed = await api.put(work, { data: { title: "其他页面的新标题", expectedUpdatedAt: summary?.updated_at } });
+    expect(changed.status()).toBe(200);
+    expect((await api.put(work + "/save", { data })).status()).toBe(409);
+    expect((await (await request.get(work)).json()).title).toBe("其他页面的新标题");
   } finally {
     await cleanupWork(api, id);
     await cleanupWork(api, source);

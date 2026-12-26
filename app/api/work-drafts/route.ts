@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
            json_extract(content, '$.title') AS title, private_count
     FROM work_drafts ORDER BY updated_at DESC
   `);
-  const response = ok(rows.map((row): DraftSummary => ({
+  return ok(rows.map((row): DraftSummary => ({
     id: String(row.id),
     baseUpdatedAt: row.base_updated_at as string | null,
     updatedAt: String(row.updated_at),
@@ -20,6 +20,4 @@ export async function GET(req: NextRequest) {
     title: String(row.title),
     privateCount: Number(row.private_count),
   })));
-  response.headers.set("Cache-Control", "private, no-store");
-  return response;
 }

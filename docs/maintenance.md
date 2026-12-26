@@ -11,11 +11,12 @@
 
 ## 后台写入与并发
 
-- `proxy.ts` 保护 `/admin`。遇到 503 时先检查 `ADMIN_SECRET_KEY`。管理员写接口依次调用 `requireSameOrigin(req)` 和 `requireAuth(req)`，任一步返回响应就立即返回。使用 `lib/api-response.ts` 的 `ok()` 和 `fail()` 统一响应格式。
-- 更新、保存和排序作品时，传入上次读取的 `expectedUpdatedAt`。没有版本号时省略字段，空字符串会触发 400。版本冲突返回 409。
+- `proxy.ts` 先检查后台登录，管理页和动态口令设置页再校验会话。遇到 503 时先检查 `ADMIN_SECRET_KEY`。登录回跳只保留已知选项卡及编辑所需的作品或草稿编号。请用登录表单或动态口令，旧式带密钥的书签可能被浏览器历史和上游访问日志保留。
+- 管理员写接口依次调用 `requireSameOrigin(req)` 和 `requireAuth(req)`。使用 `lib/api-response.ts` 的 `ok()` 和 `fail()` 返回禁止缓存的 JSON。登录、访问上报及上传说明按实际字节数限制在 16 KiB，其余 `readJsonBody` 请求默认 5 MiB。捕获的服务异常通过 `reportApiError({ scope, error })` 记录，避免把原文或请求正文放进监控元数据。
+- 更新、保存和排序作品时传入上次读取的 `expectedUpdatedAt`，删除时用 `X-Expected-Updated-At` 请求头。个人介绍保存时核对读取到的版本，详情栏目删除时核对原始标题和正文。冲突返回 409，保留新版本并提示刷新。
 - 复用 `lib/db.ts` 的 `TOUCH_WORK_UPDATED_AT_SQL`，保留毫秒精度。新版本号要在同一事务内读回，避免把其他会话后续写入的时间戳返回给客户端。
 - 登录、发送验证码和管理员密钥校验使用全局限流。访问统计同时限制单个 IP 和全站请求。统一用 `lib/client-ip.ts` 的 `getClientIp()` 处理代理头。限流计数默认存入 Turso，配置 Upstash 后改用 Redis。
-- 动态口令在 `/admin/totp-setup` 绑定。邮箱验证码由 `lib/verification-codes.ts` 管理，5 分钟内最多尝试 5 次。`lib/email.ts` 优先使用配置的 `EMAIL_HOST`，并保留 QQ 邮件服务器的备用地址。
+- 动态口令在 `/admin/totp-setup` 绑定。邮箱验证码在发送成功后只保存带密钥的校验值，5 分钟内最多尝试 5 次，同一验证码只能成功使用一次。发信失败不覆盖上一次有效记录。`lib/email.ts` 优先使用配置的 `EMAIL_HOST`，默认使用 QQ 邮件服务器，保留备用地址并校验证书。
 
 ## 访客统计
 
@@ -42,7 +43,7 @@
 ## 图片、视频与 PDF
 
 1. 工作台调用 `uploadImageToR2(file, true)`。先经 `/api/upload/presigned` 申请上传地址，再用 `PUT` 直传 Cloudflare R2，最后由 `/api/upload/process` 生成图片的 WebP 缩略图或校验视频大小。新素材使用 [R2 客户提供密钥的服务端加密](https://developers.cloudflare.com/r2/examples/ssec/)，原件与缩略图均受保护。每次上传的加密材料保存在私有表 `work_draft_media`。保护此表，切勿向前台、日志或错误信息输出上传凭据。
-2. `lib/upload-policy.ts` 限制图片为 50 MiB、视频为 500 MiB。旧版公开上传保留原缓存策略。工作台上传使用 `private, no-store`，经 `/api/work-media/...` 校验当前公开引用或管理员身份后读取，支持视频分段请求。PDF 仍走独立的 `app/api/documents/` 接口，单份上限为 50 MiB。
+2. `lib/upload-policy.ts` 限制图片为 50 MiB、视频为 500 MiB。原件直传，上传说明的大小限制与原件无关。工作台上传使用 `private, no-store`，经 `/api/work-media/...` 校验当前公开引用或管理员身份后读取。支持视频分段请求和只取元数据的 `HEAD` 请求。公开响应每次重新验证，管理员预览禁止缓存。PDF 仍走独立的 `app/api/documents/` 接口，单份上限为 50 MiB。
 3. 在行映射函数中调用 `lib/media-url.ts` 的 `normalizeMediaUrl()`，用 `mediaUrlToKey()` 解析对象键。兼顾历史域名和 `R2_PUBLIC_URL`。将 Sharp、数据库客户端、R2 SDK 和 Node.js 加密模块留在服务端，避免依赖本地磁盘持久化。
 4. 删除图片前在事务内确认至少保留一张，删除最后一张时返回 409。删除作品或图片时通过 `enqueueR2DeleteInTransaction()` 将清理任务写入同一事务。弃用的上传文件用 `enqueueR2Delete()` 入队。
 5. `lib/r2-delete-jobs.ts` 按完整对象键核对公开作品、画廊和私有草稿中的原件及缩略图。分配上传地址时同时安排一天后的遗留文件检查，有引用的对象会跳过。后台维护接口、部分写接口和 `/api/cron/r2-delete` 会处理队列。回归测试见 `e2e/work-drafts.spec.ts`、`e2e/work-media.spec.ts` 和 `e2e/work-editor.spec.ts`。
@@ -53,11 +54,12 @@
 
 ## 首页交互与渲染
 
-- `components/home-hooks.ts` 每 5 分钟及页面恢复可见时尝试刷新。常规刷新中，作品最短间隔为 30 秒，简介和栏目为 10 分钟。区分首次加载、空作品集、筛选无结果和请求失败。刷新失败时保留已有作品与栏目折叠状态。
+- `components/home-hooks.ts` 在页面可见时每 5 分钟及恢复可见时尝试刷新。常规刷新中，作品最短间隔为 30 秒，简介和栏目为 10 分钟。请求超时为 12 秒，局部失败时其余数据仍可更新，保留已有作品与栏目折叠状态。
+- 后台按当前选项卡加载数据和表单。直接打开访客页只读取访问统计，独立的每小时维护任务仍按原计划触发。触屏或偏好减少动态效果时使用原生滚动。主题切换动画被中断时仍保留选择。
 - 修改极光和玻璃效果前阅读[移动端性能记录](../.trae/documents/mobile-performance-optimization.md)。首页和详情页灯箱用 `LazyMotion` 配合 `components/motion-features.ts` 的 `loadMotionFeatures` 按需加载支持拖动与布局动画的 `domMax`。
 - `app/layout.tsx` 全局挂载 `components/cursor.tsx`。滚动停止约 140 毫秒后恢复自定义光标。输入框、可编辑子元素及缩放区域保留原生指针，隐藏光点时同步设置 `visibility: hidden`。回归测试见 `e2e/admin-input-cursor.spec.ts`。
 - Tailwind 主题在 `app/globals.css` 的 `@theme inline` 中。正文使用系统字体。运行 `npm run fonts:display -- "新标题"` 更新标题字体子集和字表，用 `npm run fonts:display -- --check` 离线核对。
 
 ## 测试数据
 
-Playwright 使用一个测试进程串行执行用例，后台操作共用 `e2e/admin-api.ts`。使用 `npm run test:smoke` 前先核对 `SMOKE_BASE_URL` 和目标数据库。配置管理员凭据后，本地冒烟测试会创建、更新并删除测试作品。远程测试默认跳过这些写入。不要提交 `.next/`、`test-results/` 或 `tmp-e2e-*.db*`。
+Playwright 使用一个测试进程串行执行用例，后台操作共用 `e2e/admin-api.ts`。使用 `npm run test:smoke` 前先核对 `SMOKE_BASE_URL` 和目标数据库。配置管理员凭据后，本地冒烟测试会创建、更新并删除测试作品。其他目标的凭据和写入范围见 [README](../README.md)。不要提交 `.next/`、`test-results/` 或 `tmp-e2e-*.db*`。

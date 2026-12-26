@@ -55,6 +55,8 @@ export async function cleanupUploadedFiles(files: Pick<UploadedFile, "imageUrl" 
   for (let index = 0; index < urls.length; index += MAX_CLEANUP_URLS) {
     await fetch("/api/upload/cleanup", {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout?.(8000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ urls: urls.slice(index, index + MAX_CLEANUP_URLS) }),
     }).catch(() => {});
@@ -72,6 +74,8 @@ export async function uploadImageToR2(file: File, draft = false): Promise<Upload
 
   const presignedRes = await fetch("/api/upload/presigned", {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout?.(30000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contentType: file.type, fileSize: file.size, requestId, draft }),
   });
@@ -84,6 +88,7 @@ export async function uploadImageToR2(file: File, draft = false): Promise<Upload
   try {
     const uploadRes = await fetch(uploadUrl, {
       method: "PUT",
+      redirect: "error",
       body: file,
       headers: {
         "Content-Type": file.type,
@@ -95,6 +100,8 @@ export async function uploadImageToR2(file: File, draft = false): Promise<Upload
 
     const processRes = await fetch("/api/upload/process", {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout?.(90000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ originalKey, requestId, draft }),
     });

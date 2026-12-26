@@ -94,7 +94,7 @@ export async function PUT(req: NextRequest) {
   } catch (error) {
     reportApiError({
       scope: "works.reorder.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "排序失败", 500);

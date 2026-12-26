@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { fail, ok } from "@/lib/api-response";
+import { errorSummary } from "@/lib/monitoring";
 import { requireSameOrigin } from "@/lib/api-security";
 import { requireAuth } from "@/lib/auth";
 import { countR2DeleteJobs, processR2DeleteJobs } from "@/lib/r2-delete-jobs";
@@ -19,7 +20,7 @@ export async function POST(req: NextRequest) {
   try {
     result = await processR2DeleteJobs(R2_DELETE_BATCH);
   } catch (error) {
-    r2Failure = error instanceof Error ? error.message : "unknown";
+    r2Failure = errorSummary(error);
   }
 
   const retention = await pruneRetentionTables();

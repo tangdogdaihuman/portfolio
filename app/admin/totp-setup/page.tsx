@@ -1,9 +1,12 @@
 import { generateSecret, getKeyUri } from "@/lib/totp";
+import { hasAdminSession } from "@/lib/auth";
+import { redirect } from "next/navigation";
 import QRCode from "qrcode";
 
 export const dynamic = "force-dynamic";
 
 export default async function TotpSetupPage() {
+  if (!await hasAdminSession()) redirect("/admin/login");
   const secret = generateSecret();
   const uri = getKeyUri(secret, "1193662756@qq.com");
   const qrDataUrl = await QRCode.toDataURL(uri, { width: 256, margin: 2 });
@@ -28,7 +31,7 @@ export default async function TotpSetupPage() {
 
         <div className="bg-amber-900/20 border border-amber-700/30 p-4 rounded-sm">
           <p className="text-xs text-amber-300 leading-relaxed">
-            将上方密钥添加到 <code className="text-amber-200 bg-amber-900/40 px-1 rounded">.env.local</code>：
+            将上方密钥添加到 <code className="text-amber-200 px-1 rounded">.env.local</code>：
             <br />
             <code className="text-amber-200 block mt-1 break-all">TOTP_SECRET={secret}</code>
           </p>

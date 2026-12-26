@@ -44,6 +44,8 @@ export class UpstashRateLimitStore implements RateLimitStore {
       },
       body: JSON.stringify(["EVAL", INCREMENT_BUCKET, 1, key, windowMs]),
       cache: "no-store",
+      signal: AbortSignal.timeout(3000),
+      redirect: "error",
     });
     if (!res.ok) throw new Error(`Upstash request failed: ${res.status}`);
     const { result } = await res.json();

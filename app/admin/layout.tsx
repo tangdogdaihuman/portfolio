@@ -2,6 +2,8 @@ import Link from "next/link";
 import VersionBadge from "@/components/admin/version-badge";
 import DeferredFontStylesheet from "@/components/deferred-font-stylesheet";
 
+export const metadata = { title: "管理后台", robots: { index: false, follow: false } };
+
 export default function AdminLayout({
   children,
 }: {

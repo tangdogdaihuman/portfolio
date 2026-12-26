@@ -2,11 +2,47 @@ import { expect, test } from "@playwright/test";
 import { NextRequest } from "next/server";
 import { generate, generateSecret } from "otplib";
 import { requireSameOrigin } from "../lib/api-security";
+import { getClientIp } from "../lib/client-ip";
+import db from "../lib/db";
 import { verifyAuthRequest } from "../lib/auth";
 import { UpstashRateLimitStore } from "../lib/rate-limit-store";
 import { verifyTotp } from "../lib/totp";
-import { generateCode, verifyCode } from "../lib/verification-codes";
+import { issueCode, verifyCode } from "../lib/verification-codes";
 import { ADMIN_SECRET } from "./admin-api";
+
+test("优先使用平台转发的有效地址，忽略格式错误的来源", () => {
+  const address = (headers: Record<string, string>) => getClientIp(new NextRequest("https://example.org", { headers }));
+  expect(address({ "x-vercel-forwarded-for": "192.0.2.1", "cf-connecting-ip": "192.0.2.2" })).toBe("192.0.2.1");
+  expect(address({ "x-forwarded-for": "2001:db8::1, 192.0.2.4" })).toBe("2001:db8::1");
+  expect(address({ "x-forwarded-for": "invalid" })).toBe("unknown");
+});
+
+async function deliveredCode(ip: string) {
+  let delivered = "";
+  const issued = await issueCode(ip, ADMIN_SECRET, async (code) => {
+    delivered = code;
+    return true;
+  });
+  expect(issued).toBe(true);
+  return delivered;
+}
+
+test("只保留已发送验证码的校验值，失败重发不覆盖上一封", async () => {
+  const databaseUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = "file::memory:";
+  try {
+    const ip = "192.0.2.13";
+    const code = await deliveredCode(ip);
+    const record = await db.execute({ sql: "SELECT code FROM verification_codes WHERE ip = ?", args: [ip] });
+    expect(record.rows[0].code === code).toBe(false);
+    expect(await issueCode(ip, ADMIN_SECRET, async () => false)).toBe(false);
+    const results = await Promise.all([verifyCode(ip, code, ADMIN_SECRET), verifyCode(ip, code, ADMIN_SECRET)]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+  } finally {
+    if (databaseUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = databaseUrl;
+  }
+});
 
 test("写请求的来源必须匹配协议、主机和端口", () => {
   const url = "https://app.example.com:8443/api/auth/login";
@@ -62,15 +98,15 @@ test("旧验证码次数耗尽时可以重新领取验证码", async () => {
 
   try {
     const ip = "192.0.2.5";
-    await generateCode(ip);
+    await deliveredCode(ip);
     for (let attempt = 0; attempt < 5; attempt++) {
-      expect(await verifyCode(ip, "000000")).toBe(false);
+      expect(await verifyCode(ip, "000000", ADMIN_SECRET)).toBe(false);
     }
 
-    const [oldResult, newCode] = await Promise.all([verifyCode(ip, "000000"), generateCode(ip)]);
+    const [oldResult, newCode] = await Promise.all([verifyCode(ip, "000000", ADMIN_SECRET), deliveredCode(ip)]);
     expect(oldResult).toBe(false);
-    expect(await verifyCode(ip, newCode)).toBe(true);
-    expect(await verifyCode(ip, newCode)).toBe(false);
+    expect(await verifyCode(ip, newCode, ADMIN_SECRET)).toBe(true);
+    expect(await verifyCode(ip, newCode, ADMIN_SECRET)).toBe(false);
   } finally {
     if (databaseUrl === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = databaseUrl;

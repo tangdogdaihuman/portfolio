@@ -10,9 +10,11 @@ export type ApiErrorCode =
   | "RATE_LIMITED"
   | "SERVER_ERROR";
 
+const headers = { "Cache-Control": "private, no-store" };
+
 export function ok<T>(data: T, status = 200, message = "OK") {
   void message;
-  return NextResponse.json(data, { status });
+  return NextResponse.json(data, { status, headers });
 }
 
 export function fail(
@@ -23,6 +25,6 @@ export function fail(
 ) {
   return NextResponse.json(
     { ok: false, code, message, details: details ?? null },
-    { status }
+    { status, headers }
   );
 }

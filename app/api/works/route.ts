@@ -52,20 +52,20 @@ const workSchema = z.object({
 
 async function loadWorksList() {
   const result = await db.execute(
-    `SELECT w.*, (SELECT COUNT(*) FROM work_images WHERE work_id = w.id) as image_count,
-     CASE WHEN (SELECT COALESCE(SUM(image_size), 0) FROM work_images WHERE work_id = w.id) = 0
-          THEN w.image_size
-          ELSE (SELECT SUM(image_size) FROM work_images WHERE work_id = w.id) END as total_size
-     FROM works w ORDER BY w.pinned DESC, w.sort_order DESC, w.created_at DESC`
+    `SELECT w.id, w.title, w.description, w.image_url, w.thumb_url, w.tags, w.software,
+            w.work_date, w.pinned, w.image_size, w.sort_order, w.size_weight, w.created_at, w.updated_at,
+            COALESCE(media.count, 0) AS image_count, COALESCE(NULLIF(media.bytes, 0), w.image_size) AS total_size
+     FROM works w LEFT JOIN (
+       SELECT work_id, COUNT(*) AS count, SUM(image_size) AS bytes FROM work_images GROUP BY work_id
+     ) media ON media.work_id = w.id
+     ORDER BY w.pinned DESC, w.sort_order DESC, w.created_at DESC`
   );
   return result.rows.map((row) => rowToWork(row as Record<string, unknown>));
 }
 
 export async function GET(req: NextRequest) {
   if (await verifyAuthRequest(req)) {
-    const response = ok(await loadWorksList());
-    response.headers.set("Cache-Control", "private, no-store");
-    return response;
+    return ok(await loadWorksList());
   }
   return ok(await getHomeWorks());
 }
@@ -156,7 +156,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     reportApiError({
       scope: "works.create.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "创建作品失败", 500);

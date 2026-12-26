@@ -27,7 +27,7 @@ async function prune(scope: string, statement: { sql: string; args: InArgs }): P
   } catch (error) {
     reportApiError({
       scope: `retention.${scope}.failed`,
-      message: error instanceof Error ? error.message : "unknown",
+      error,
       meta: { deletedSoFar: deleted },
     });
   }

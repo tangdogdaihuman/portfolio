@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextRequest } from "next/server";
 import { fail, ok } from "@/lib/api-response";
+import { errorSummary } from "@/lib/monitoring";
 import { processR2DeleteJobs } from "@/lib/r2-delete-jobs";
 import { pruneRetentionTables } from "@/lib/retention";
 
@@ -42,7 +43,7 @@ export async function GET(req: NextRequest) {
   try {
     result = await processR2DeleteJobs(limit);
   } catch (error) {
-    r2Failure = error instanceof Error ? error.message : "unknown";
+    r2Failure = errorSummary(error);
   }
 
   const retention = await pruneRetentionTables();

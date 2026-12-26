@@ -218,14 +218,24 @@ const SiteNav = memo(function SiteNav({
 function WorkThumbImage({ work, priority }: { work: HomeWork; priority: boolean }) {
   const imageRef = useRef<HTMLImageElement>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const ready = readyUrl === work.thumb_url;
 
   useEffect(() => {
     const image = imageRef.current;
     if (image?.complete && image.naturalWidth > 0) {
-      requestAnimationFrame(() => setReadyUrl(work.thumb_url));
+      const frame = requestAnimationFrame(() => setReadyUrl(work.thumb_url));
+      return () => cancelAnimationFrame(frame);
     }
   }, [work.thumb_url]);
+
+  if (failedUrl === work.thumb_url) {
+    return (
+      <span className="flex aspect-[4/3] items-center justify-center px-5 text-center text-sm text-text-muted">
+        预览加载失败，点击查看作品
+      </span>
+    );
+  }
 
   return (
     <Image
@@ -244,7 +254,7 @@ function WorkThumbImage({ work, priority }: { work: HomeWork; priority: boolean 
       onLoad={(event) => {
         if (event.currentTarget.naturalWidth > 0) setReadyUrl(work.thumb_url);
       }}
-      onError={() => setReadyUrl(work.thumb_url)}
+      onError={() => setFailedUrl(work.thumb_url)}
     />
   );
 }
@@ -256,24 +266,14 @@ function WorkCard({ work, index, priority, rememberCard }: {
   rememberCard: (card: HTMLAnchorElement, id: string) => void;
 }) {
   return (
-    <Link
-      href={`/work/${work.id}`}
-      data-work-id={work.id}
-      prefetch={false}
-      onClick={(event) => {
-        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) rememberCard(event.currentTarget, work.id);
-      }}
-      data-cursor="查看"
-      className="group block"
-      aria-label={work.title}
-    >
+    <article className="group relative" data-work-card={work.id}>
       <div className="relative overflow-hidden rounded-[6px] border border-border/60 bg-surface/40 shadow-[0_18px_50px_-24px_rgba(0,0,0,0.45)] transition-[border-color,box-shadow] duration-500 group-hover:border-accent/35 group-hover:shadow-[0_28px_70px_-24px_color-mix(in_srgb,var(--color-accent)_35%,transparent)]">
         <div className="overflow-hidden">
           <div className="transition-transform duration-[1.1s] ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.05]">
             <WorkThumbImage work={work} priority={priority} />
           </div>
         </div>
-        <span className="meta-label pointer-events-none absolute left-3 top-3 rounded bg-black/55 px-2 py-1 text-[0.68rem] tracking-[0.2em] text-white!">
+        <span aria-hidden="true" className="meta-label pointer-events-none absolute left-3 top-3 rounded bg-black/55 px-2 py-1 text-[0.68rem] tracking-[0.2em] text-white!">
           №&nbsp;{String(index + 1).padStart(2, "0")}
         </span>
         {((work.versions?.length ?? 0) > 1 || work.has_video || work.has_notes) && (
@@ -287,7 +287,7 @@ function WorkCard({ work, index, priority, rememberCard }: {
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-black/0 to-transparent opacity-0 transition-opacity duration-500 group-hover:opacity-100"
         />
-        <div className="work-card-hover pointer-events-none absolute inset-x-4 bottom-4">
+        <div aria-hidden="true" className="work-card-hover pointer-events-none absolute inset-x-4 bottom-4">
           <div className="panel-strong flex translate-y-3 items-center justify-between gap-3 rounded-[6px] px-4 py-3 opacity-0 transition-[transform,opacity] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:translate-y-0 group-hover:opacity-100">
             <span className="truncate text-sm font-medium text-text">{work.title}</span>
             <span className="meta-label shrink-0 text-text-muted!">查看 ↗</span>
@@ -301,16 +301,29 @@ function WorkCard({ work, index, priority, rememberCard }: {
       </div>
       <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 px-1">
         <h3 className="font-display min-w-0 text-[clamp(1.4rem,2.6vw,2.2rem)] font-extrabold leading-tight text-text transition-colors [overflow-wrap:anywhere] group-hover:text-accent-strong">
-          {work.title}
+          <Link
+            href={`/work/${work.id}`}
+            data-work-id={work.id}
+            prefetch={false}
+            onClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) rememberCard(event.currentTarget, work.id);
+            }}
+            data-cursor="查看"
+            className="after:absolute after:inset-0 after:z-10 after:rounded-[6px] focus-visible:after:outline-2 focus-visible:after:outline-accent"
+            aria-label={work.title}
+            aria-describedby={`work-info-${work.id}`}
+          >
+            {work.title}
+          </Link>
         </h3>
-        <div className="meta-label flex min-w-0 flex-wrap items-baseline gap-3 pb-1 [overflow-wrap:anywhere]">
+        <div id={`work-info-${work.id}`} className="meta-label flex min-w-0 flex-wrap items-baseline gap-3 pb-1 [overflow-wrap:anywhere]">
           {work.tags.slice(0, 1).map((tag) => (
             <span key={tag}>{tag}</span>
           ))}
           {work.work_date && <span>{work.work_date}</span>}
         </div>
       </div>
-    </Link>
+    </article>
   );
 }
 

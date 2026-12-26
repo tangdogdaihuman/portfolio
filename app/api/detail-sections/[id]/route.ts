@@ -7,11 +7,13 @@ import { requireAuth } from "@/lib/auth";
 import { fail, ok } from "@/lib/api-response";
 import { readJsonBody } from "@/lib/request-body";
 
+const sectionSnapshot = z.object({ title: z.string(), content: z.string() });
+
 const updateSchema = z.object({
   title: z.string().optional(),
   content: z.string().optional(),
   sortOrder: z.number().int().nonnegative().optional(),
-  expected: z.object({ title: z.string(), content: z.string() }).optional(),
+  expected: sectionSnapshot.optional(),
 });
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -74,7 +76,18 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (unauth) return unauth;
 
   const { id } = await params;
-  const result = await db.execute({ sql: "DELETE FROM detail_sections WHERE id = ?", args: [id] });
+  const length = req.headers.get("content-length");
+  const allowEmpty = !req.headers.has("content-type") && (length === null || length === "0");
+  const body = await readJsonBody(req, undefined, { allowEmpty });
+  if (!body.ok) return body.response;
+  const parsed = sectionSnapshot.optional().safeParse(body.data);
+  if (!parsed.success) return fail("BAD_REQUEST", "栏目版本无效，请刷新后重试", 400);
+  const expected = parsed.data;
+  const result = await db.execute(expected ? {
+    sql: "DELETE FROM detail_sections WHERE id = ? AND title = ? AND content = ?",
+    args: [id, expected.title, expected.content],
+  } : { sql: "DELETE FROM detail_sections WHERE id = ?", args: [id] });
+  if (expected && result.rowsAffected === 0) return fail("CONFLICT", "栏目已在其他页面更改，本次没有删除。", 409);
   if (result.rowsAffected === 0) return fail("NOT_FOUND", "Detail section not found", 404);
   revalidatePath("/");
   revalidateTag("detail-sections", { expire: 0 });

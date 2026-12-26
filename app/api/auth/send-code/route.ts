@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { rateLimit, requireSameOrigin } from "@/lib/api-security";
 import { getClientIp } from "@/lib/client-ip";
 import { sendVerificationCode } from "@/lib/email";
-import { generateCode } from "@/lib/verification-codes";
+import { issueCode } from "@/lib/verification-codes";
 import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { fail, ok } from "@/lib/api-response";
 
@@ -21,9 +21,9 @@ export async function POST(req: NextRequest) {
       return fail("RATE_LIMITED", "发送过于频繁，请30秒后再试", 429);
     }
 
-    const ip = getClientIp(req);
-    const code = await generateCode(ip);
-    const sent = await sendVerificationCode(code);
+    const secret = process.env.ADMIN_SECRET_KEY;
+    if (!secret) return fail("SERVER_ERROR", "管理员登录尚未配置", 503);
+    const sent = await issueCode(getClientIp(req), secret, sendVerificationCode);
 
     if (!sent) {
       reportApiError({
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     reportApiError({
       scope: "sendcode.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "服务器错误", 500);

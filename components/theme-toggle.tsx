@@ -22,40 +22,69 @@ const moonIcon = (
   <path d="M20.4 14.2A8.4 8.4 0 0 1 9.8 3.6a8.4 8.4 0 1 0 10.6 10.6Z" />
 );
 
+function clearTransitionStyles() {
+  const root = document.documentElement;
+  root.classList.remove("vt-theme");
+  root.style.removeProperty("--vt-x");
+  root.style.removeProperty("--vt-y");
+}
+
 export default function ThemeToggle({ className = "", flat = false }: { className?: string; flat?: boolean }) {
   const theme = useResolvedTheme();
   const [animated, setAnimated] = useState(false);
-  const restoreTimer = useRef<number | null>(null);
+  const active = useRef<{ next: "light" | "dark"; transition?: ViewTransition } | null>(null);
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => setAnimated(true));
     return () => {
       cancelAnimationFrame(frame);
-      if (restoreTimer.current !== null) window.clearTimeout(restoreTimer.current);
+      if (active.current) {
+        active.current.transition?.skipTransition();
+        active.current = null;
+        clearTransitionStyles();
+      }
     };
   }, []);
 
   const toggle = (event: MouseEvent<HTMLButtonElement>) => {
-    const next = theme === "dark" ? "light" : "dark";
-    const doc = document as Document & {
-      startViewTransition?: (update: () => void) => void;
-    };
+    const root = document.documentElement;
+    const previous = active.current;
+    const dark = previous ? previous.next === "dark" : root.classList.contains("dark");
+    const next = dark ? "light" : "dark";
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (doc.startViewTransition && !reduced) {
-      const root = document.documentElement;
-      root.style.setProperty("--vt-x", `${event.clientX}px`);
-      root.style.setProperty("--vt-y", `${event.clientY}px`);
-      root.classList.add("vt-theme");
-      doc.startViewTransition(() => {
-        setResolvedTheme(next);
-      });
-      if (restoreTimer.current !== null) window.clearTimeout(restoreTimer.current);
-      restoreTimer.current = window.setTimeout(() => {
-        root.classList.remove("vt-theme");
-        restoreTimer.current = null;
-      }, 900);
-    } else {
+    if (previous || !document.startViewTransition || reduced) {
+      if (previous) {
+        active.current = null;
+        previous.transition?.skipTransition();
+        clearTransitionStyles();
+      }
       setResolvedTheme(next);
+      return;
+    }
+
+    const pending: NonNullable<typeof active.current> = { next };
+    active.current = pending;
+    const rect = event.currentTarget.getBoundingClientRect();
+    root.style.setProperty("--vt-x", `${event.detail ? event.clientX : rect.left + rect.width / 2}px`);
+    root.style.setProperty("--vt-y", `${event.detail ? event.clientY : rect.top + rect.height / 2}px`);
+    root.classList.add("vt-theme");
+    let applied = false;
+    const finish = () => {
+      if (active.current !== pending) return;
+      active.current = null;
+      clearTransitionStyles();
+      if (!applied) setResolvedTheme(next);
+    };
+    try {
+      const transition = document.startViewTransition(() => {
+        if (active.current !== pending) return;
+        setResolvedTheme(next);
+        applied = true;
+      });
+      pending.transition = transition;
+      void Promise.allSettled([transition.ready, transition.updateCallbackDone, transition.finished]).then(finish);
+    } catch {
+      finish();
     }
   };
 

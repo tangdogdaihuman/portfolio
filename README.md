@@ -52,9 +52,9 @@ npm run test:e2e
 - `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`  
   用于跨实例持久化登录限流；未配置时使用 Turso `rate_limits` 表，多实例共享计数。
 - `MONITORING_WEBHOOK_URL`  
-  监控事件 webhook，不配置时只打本地结构化日志。
+  可选的监控接收端。服务异常只发送诊断类别、已识别的错误码和状态码。未配置时只写本地结构化日志。
 - `ADMIN_KEY`  
-  `test:smoke` 优先读取；未设置时会回退到 `ADMIN_SECRET_KEY`。
+  `test:smoke` 对本机和受信任的 HTTPS 站点优先读取此值，缺省使用 `ADMIN_SECRET_KEY`。
 - `CRON_SECRET`  
   仅在使用外部定时任务调用 `GET /api/cron/r2-delete` 时需要。支持 `Authorization: Bearer <secret>` 或 `x-cron-secret`。后台「容量」页的「立即清理」不依赖它。
 
@@ -73,7 +73,7 @@ HTTP 冒烟检查：
 3. 有作品时详情页可访问
 4. 管理端登录与作品创建/更新/删除链路（需要 `ADMIN_KEY` 或 `ADMIN_SECRET_KEY`）
 
-本地目标默认允许管理端 CRUD。远程或生产目标默认只检查公开页面和管理端登录，避免误写线上数据；如需对远程目标执行创建/更新/删除，显式设置 `SMOKE_ALLOW_WRITES=1`。
+本机目标默认允许创建、更新和删除测试作品，请使用隔离数据库。远程目标仅在 HTTPS 地址与 `NEXT_PUBLIC_BASE_URL`（默认 `https://tangzihang.top`）完全匹配时才发送管理员凭据，默认只检查登录和读取统计。仅在该站点设置 `SMOKE_ALLOW_WRITES=1` 才会写入测试作品。其他地址只检查公开页面。限流测试只在本机启用。
 
 ### `npm run test:smoke:prod`
 

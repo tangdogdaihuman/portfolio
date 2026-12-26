@@ -6,7 +6,7 @@ import { requireSameOrigin } from "@/lib/api-security";
 import { requireAuth } from "@/lib/auth";
 import { MAX_DOCUMENT_UPLOAD_BYTES } from "@/lib/document-downloads";
 import { reportApiError } from "@/lib/monitoring";
-import { readJsonBody } from "@/lib/request-body";
+import { PUBLIC_JSON_LIMIT, readJsonBody } from "@/lib/request-body";
 import { getPublishedDocument, prepareDocumentUpload, publishDocument } from "./storage";
 
 const documentKind = z.enum(["resume", "portfolio"]);
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     ]);
     return okNoStore({ resume, portfolio });
   } catch (error) {
-    reportApiError({ scope: "documents.status", message: error instanceof Error ? error.name : "Unknown error" });
+    reportApiError({ scope: "documents.status", error });
     return fail("SERVER_ERROR", "读取 PDF 发布状态失败", 500);
   }
 }
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
   const unauthorized = await requireAuth(req);
   if (unauthorized) return unauthorized;
 
-  const body = await readJsonBody(req);
+  const body = await readJsonBody(req, PUBLIC_JSON_LIMIT);
   if (!body.ok) return body.response;
   const input = uploadInput.safeParse(body.data);
   if (!input.success) return fail("BAD_REQUEST", "无效的 PDF 上传请求", 400);
@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
         return fail("PAYLOAD_TOO_LARGE", "PDF 文件大小不能超过 50 MB", 413);
     }
   } catch (error) {
-    reportApiError({ scope: `documents.${data.action}`, message: error instanceof Error ? error.name : "Unknown error" });
+    reportApiError({ scope: `documents.${data.action}`, error });
     return fail("SERVER_ERROR", data.action === "prepare" ? "创建 PDF 上传链接失败" : "发布 PDF 失败", 500);
   }
 }

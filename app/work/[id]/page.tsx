@@ -88,11 +88,10 @@ export default async function WorkDetailPage(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const data = await getWork(id);
+  const [data, projects] = await Promise.all([getWork(id), getHomeWorks()]);
   if (!data) notFound();
 
   const { work, images } = data;
-  const projects = await getHomeWorks();
   const content = curateDetail(id, workToDraft(work, images), !work.presentation);
   return (
     <main className="relative min-h-screen">

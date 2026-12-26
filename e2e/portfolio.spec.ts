@@ -201,11 +201,12 @@ test("详细介绍富文本会过滤危险 HTML", async ({ page, baseURL }) => {
   if (!baseURL) throw new Error("baseURL is required");
   const api = await newAdminApi(baseURL);
   let sectionId = "";
+  const title = `xss-e2e-${Date.now()}`;
 
   try {
     const created = await api.post("/api/detail-sections", {
       data: {
-        title: `xss-e2e-${Date.now()}`,
+        title,
         content: `<img src=x onerror="window.__xss=1"><strong>safe-bold</strong><script>window.__xss=1</script>`,
       },
     });
@@ -214,6 +215,9 @@ test("详细介绍富文本会过滤危险 HTML", async ({ page, baseURL }) => {
     sectionId = createdBody.id as string;
 
     await page.goto("/");
+    const toggle = page.locator("#about").getByRole("button").filter({ hasText: title });
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByText("safe-bold")).toBeVisible();
     const flagged = await page.evaluate(() => Boolean((window as unknown as { __xss?: boolean }).__xss));
     expect(flagged).toBe(false);

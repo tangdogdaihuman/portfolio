@@ -10,10 +10,10 @@ export const revalidate = 300;
 
 const getMeta = unstable_cache(
   async () => {
-    const [introRes, sectionsRes] = await Promise.all([
-      db.execute("SELECT content, tagline FROM intro WHERE id = 1"),
-      db.execute("SELECT id, title, content, sort_order, updated_at FROM detail_sections ORDER BY sort_order ASC, created_at ASC"),
-    ]);
+    const [introRes, sectionsRes] = await db.batch([
+      "SELECT content, tagline FROM intro WHERE id = 1",
+      "SELECT id, title, content FROM detail_sections ORDER BY sort_order ASC, created_at ASC",
+    ], "read");
 
     return {
       intro: (introRes.rows[0]?.content as string) || "",

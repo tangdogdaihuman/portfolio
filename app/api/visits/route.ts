@@ -9,6 +9,7 @@ import { getClientIp } from "@/lib/client-ip";
 import { requireAuth, verifyAuthRequest } from "@/lib/auth";
 import { reportApiError } from "@/lib/monitoring";
 import { fail, ok } from "@/lib/api-response";
+import { PUBLIC_JSON_LIMIT, readJsonBody } from "@/lib/request-body";
 import { readVisitStats, referrerOrigin, WORK_PATH_PATTERN } from "@/lib/visit-stats";
 
 const AUTOMATED_AGENT = /bot|crawl|spider|slurp|headless|preview|lighthouse|pingdom|^(?:node|undici|curl|wget|python-requests|python-httpx|go-http-client|postmanruntime)(?:[/\s]|$)/i;
@@ -43,13 +44,9 @@ export async function POST(req: NextRequest) {
     const flood = await rateLimit(req, "visits.track:global", 300, 60_000, "global");
     if (flood) return flood;
 
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return fail("BAD_REQUEST", "Invalid visit payload", 400);
-    }
-    const parsed = trackSchema.safeParse(body);
+    const body = await readJsonBody(req, PUBLIC_JSON_LIMIT);
+    if (!body.ok) return body.response;
+    const parsed = trackSchema.safeParse(body.data);
     if (!parsed.success) {
       return fail("BAD_REQUEST", "Invalid visit payload", 400);
     }
@@ -73,7 +70,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     reportApiError({
       scope: "visits.track.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "记录访问失败", 500);
@@ -86,13 +83,11 @@ export async function GET(req: NextRequest) {
     if (unauth) return unauth;
 
     const stats = await readVisitStats(db, hashIp("unknown"));
-    const response = ok(stats);
-    response.headers.set("Cache-Control", "private, no-store");
-    return response;
+    return ok(stats);
   } catch (error) {
     reportApiError({
       scope: "visits.stats.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "获取访客统计失败", 500);

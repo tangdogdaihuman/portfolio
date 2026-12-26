@@ -11,6 +11,9 @@ function createSmtpTransport(host: string, port: number) {
     port,
     secure: port === 465,
     requireTLS: port !== 465,
+    connectionTimeout: 6000,
+    greetingTimeout: 4000,
+    socketTimeout: 8000,
     tls: {
       servername: "smtp.qq.com",
     },
@@ -25,17 +28,15 @@ async function trySendMail(mailOptions: SendMailOptions): Promise<boolean> {
   const port = Number(process.env.EMAIL_PORT) || 587;
 
   // Respect EMAIL_HOST if configured; fall back to hardcoded IPs (DNS pollution workaround)
-  const hosts: string[] = process.env.EMAIL_HOST
-    ? [process.env.EMAIL_HOST, ...QQ_SMTP_IPS]
-    : QQ_SMTP_IPS;
+  const hosts = new Set([process.env.EMAIL_HOST || "smtp.qq.com", ...QQ_SMTP_IPS]);
 
   for (const host of hosts) {
     try {
       const t = createSmtpTransport(host, port);
       await t.sendMail(mailOptions);
       return true;
-    } catch (err) {
-      console.error(`[email] SMTP ${host}:${port} failed:`, (err as Error).message);
+    } catch {
+      console.error("[email] SMTP delivery failed");
     }
   }
   return false;
@@ -54,7 +55,7 @@ export async function sendVerificationCode(code: string): Promise<boolean> {
   }
 
   const escapedCode = code.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const sent = await trySendMail({
+  return trySendMail({
     from: `"个人网站管理" <${user}>`,
     to: ALLOWED_EMAIL,
     subject: "管理后台验证码",
@@ -71,8 +72,4 @@ export async function sendVerificationCode(code: string): Promise<boolean> {
     `,
   });
 
-  if (sent) {
-    console.log(`[email] Verification code sent to ${ALLOWED_EMAIL}`);
-  }
-  return sent;
 }

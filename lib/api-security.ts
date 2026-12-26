@@ -52,7 +52,7 @@ export async function rateLimit(
   } catch (error) {
     reportApiError({
       scope: "rate-limit",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
     });
     return fail("RATE_LIMITED", "Too many requests", 429);
   }

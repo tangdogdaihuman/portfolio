@@ -178,7 +178,7 @@ export async function PUT(
   } catch (error) {
     reportApiError({
       scope: "works.save.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "保存作品失败", 500);

@@ -8,18 +8,18 @@ import { verifyTotp } from "@/lib/totp";
 import { reportApiError, reportMetric } from "@/lib/monitoring";
 import { writeAuditLog } from "@/lib/audit-log";
 import { fail, ok } from "@/lib/api-response";
+import { PUBLIC_JSON_LIMIT, readJsonBody } from "@/lib/request-body";
 
 export async function POST(req: NextRequest) {
   const blockedOrigin = requireSameOrigin(req);
   if (blockedOrigin) return blockedOrigin;
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
+  const parsed = await readJsonBody(req, PUBLIC_JSON_LIMIT);
+  if (!parsed.ok) {
     reportMetric({ scope: "auth.login.invalid_body", value: 1, path: req.nextUrl.pathname });
-    return fail("BAD_REQUEST", "Invalid body", 400);
+    return parsed.response;
   }
+  const body = parsed.data;
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     reportMetric({ scope: "auth.login.invalid_body", value: 1, path: req.nextUrl.pathname });
     return fail("BAD_REQUEST", "Invalid body", 400);
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     if (payload.code && typeof payload.code === "string") {
       const ip = getClientIp(req);
 
-      if (!(await verifyCode(ip, payload.code))) {
+      if (!(await verifyCode(ip, payload.code, secret))) {
         reportMetric({ scope: "auth.login.invalid_code", value: 1, path: req.nextUrl.pathname });
         return fail("UNAUTHORIZED", "验证码错误或已过期", 401);
       }
@@ -97,7 +97,7 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     reportApiError({
       scope: "auth.login.exception",
-      message: error instanceof Error ? error.message : "Unknown error",
+      error,
       path: req.nextUrl.pathname,
     });
     return fail("SERVER_ERROR", "Server error", 500);

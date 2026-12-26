@@ -143,6 +143,36 @@ test("从筛选后的卡片连续浏览，返回作品集保留分类、排序�
   await expect(sortButton(page, "最新")).toHaveAttribute("aria-pressed", "true");
 });
 
+test("后台标签暂停定时刷新，回到页面时栏目失败不影响个人介绍", async ({ page }) => {
+  const now = Date.now();
+  let requests = 0;
+  await page.clock.install({ time: now });
+  await page.route("**/api/works", (route) => {
+    requests++;
+    return route.fulfill({ status: 503 });
+  });
+  await page.route("**/api/intro", (route) => route.fulfill({ json: { content: "单独刷新的介绍" } }));
+  await page.route("**/api/detail-sections", (route) => route.fulfill({ status: 503 }));
+  await page.goto("/");
+  await sortButton(page, "最新").click();
+  await expect(sortButton(page, "最新")).toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(11 * 60 * 1000);
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  expect(requests).toBe(0);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByText("单独刷新的介绍")).toBeVisible();
+  await expect(page.getByText(/内容更新失败/)).toBeVisible();
+  expect(requests).toBe(1);
+  await expect(sortButton(page, "最新")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("作品刷新失败时仍能更新首页介绍并保留栏目折叠状态", async ({ page }) => {
   const initialTime = Date.now();
   const refreshInterval = 11 * 60 * 1000;

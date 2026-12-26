@@ -82,8 +82,14 @@ test("后台只有确认更新后才上传 PDF，发布失败保留文件供重�
     await updateResume.click();
     await expect(resume.getByRole("status")).toContainText("正在上传");
     await expect(updateResume).toBeDisabled();
+    await page.getByRole("tab", { name: "作品列表" }).click();
+    await page.getByRole("link", { name: "TZH. 回前台" }).click();
+    await expect(page.getByText("PDF 正在更新，请完成后再离开。")).toBeVisible();
+    await documentsTab.click();
     uploadGate.resolve();
     await expect(resume.getByRole("status")).toContainText("正在发布");
+    await page.getByRole("button", { name: "退出", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "下载资料" })).toHaveAttribute("aria-selected", "true");
     await expect(resume.getByText("随网站部署的 PDF")).toBeVisible();
   } finally {
     uploadGate.resolve();
@@ -101,6 +107,8 @@ test("后台只有确认更新后才上传 PDF，发布失败保留文件供重�
   await expect(resume.locator("time")).toHaveAttribute("datetime", "2025-04-18T12:00:00.000Z");
   await expect(updateResume).toBeDisabled();
   expect(requests).toEqual(["prepare", "upload", "publish", "prepare", "upload", "publish"]);
+  await page.getByRole("link", { name: "TZH. 回前台" }).click();
+  await expect(page).toHaveURL(/\/$/);
 });
 
 test("窄屏可独立选择 PDF，文件格式错误时禁用更新", async ({ page }) => {

@@ -3,7 +3,7 @@ import type { Client, InArgs } from "@libsql/client";
 import db from "@/lib/db";
 import { mediaUrlToKey } from "@/lib/media-url";
 import { deleteFromR2 } from "@/lib/r2";
-import { reportApiError, reportMetric } from "@/lib/monitoring";
+import { errorSummary, reportApiError, reportMetric } from "@/lib/monitoring";
 
 type R2DeleteJobExecutor = {
   execute(statement: { sql: string; args: InArgs }): Promise<unknown>;
@@ -17,10 +17,6 @@ type R2DeleteJob = {
 
 function backoffSeconds(attempts: number) {
   return Math.min(300, 2 ** Math.max(1, attempts));
-}
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "unknown";
 }
 
 async function findReferencedR2Keys(keys: Set<string>, executor: Pick<Client, "execute">): Promise<Set<string>> {
@@ -120,7 +116,7 @@ export async function processR2DeleteJobs(limit = 5, executor: Pick<Client, "exe
     } catch (error) {
       summary.failed += 1;
       const nextAttempts = attempts + 1;
-      const errMsg = errorMessage(error);
+      const errMsg = errorSummary(error);
       await executor.execute({
         sql: `UPDATE r2_delete_jobs
               SET attempts = ?, last_error = ?, next_run_at = datetime('now', ?)
@@ -161,7 +157,7 @@ export async function processR2DeleteJobs(limit = 5, executor: Pick<Client, "exe
       summary.failed += 1;
       const nextAttempts = attempts + 1;
       const waitSeconds = backoffSeconds(nextAttempts);
-      const errMsg = errorMessage(error);
+      const errMsg = errorSummary(error);
       await executor.execute({
         sql: `UPDATE r2_delete_jobs
               SET attempts = ?, last_error = ?, next_run_at = datetime('now', ?)
